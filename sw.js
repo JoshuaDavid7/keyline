@@ -1,6 +1,6 @@
 // Offline support: network-first for app files (so updates arrive), cache fallback when offline.
-const CACHE = 'keyline-v3';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.mjs', 'finance.mjs', 'store.mjs', 'seed.mjs', 'ui.mjs', 'lab.mjs', 'views.mjs', 'dialogs.mjs', 'tour.mjs', 'data.mjs', 'icon.svg', 'manifest.webmanifest', 'assets/house-1.jpg', 'assets/house-2.jpg', 'assets/house-3.jpg'];
+const CACHE = 'keyline-v4';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.mjs', 'finance.mjs', 'store.mjs', 'seed.mjs', 'ui.mjs', 'lab.mjs', 'views.mjs', 'dialogs.mjs', 'tour.mjs', 'agent.mjs', 'data.mjs', 'icon.svg', 'manifest.webmanifest', 'assets/house-1.jpg', 'assets/house-2.jpg', 'assets/house-3.jpg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
