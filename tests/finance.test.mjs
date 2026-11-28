@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {analyze,scenario} from '../dist/finance.mjs';
+const a={price:100000,down:20,rate:6,years:30,rent:1000,vacancy:5,management:10,maintenance:5,capex:5,taxes:1200,insurance:600,hoa:25,utilities:50,closing:5000,rehab:10000,arv:150000,selling:6,holding:1000,holdMonths:6};
+const near=(actual,expected,tolerance=.001)=>assert.ok(Math.abs(actual-expected)<tolerance,`${actual} != ${expected}`);
+test('rental fixture reconciles operating income, amortization, reserves and total initial cash',()=>{const r=analyze(a);near(r.income,11400);near(r.operating,4440);near(r.noi,6960);near(r.debtMonthly,479.640420122);near(r.cashflow,604.31495853);near(r.cash,35000);near(r.capRate,6.96);near(r.coc,1.72661416);});
+test('zero-rate financing amortizes principal without NaN',()=>{near(analyze({...a,price:120000,down:0,rate:0,years:10}).debtMonthly,1000)});
+test('all-cash purchase has no debt service and no meaningless DSCR',()=>{const r=analyze({...a,down:100});assert.equal(r.debt,0);assert.equal(r.dscr,null);near(r.cash,115000)});
+test('no invested cash produces undefined cash-on-cash instead of infinity',()=>{assert.equal(analyze({...a,down:0,closing:0,rehab:0}).coc,null)});
+test('flip fixture includes acquisition, renovation, selling and carry costs',()=>{const r=analyze(a);near(r.flipCost,130000);near(r.flipProfit,20000);near(r.flipMargin,13.333333)});
+test('scenario assumptions do not mutate base and bound vacancy',()=>{const copy={...a};const d=scenario(a,'downside');near(d.rent,900);near(d.insurance,690);near(d.rehab,11500);near(d.arv,135000);near(d.holdMonths,8);assert.deepEqual(a,copy);assert.equal(scenario({...a,vacancy:0},'upside').vacancy,0);assert.equal(scenario({...a,vacancy:99},'downside').vacancy,100);assert.ok(analyze(d).monthly<analyze(a).monthly);assert.ok(analyze(d).flipProfit<analyze(a).flipProfit)});
