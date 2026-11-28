@@ -2,9 +2,10 @@
 import { analyze, brrrr, flip, balanceAfter, withDefaults } from './finance.mjs';
 import { state, ui, STAGES, findContact } from './store.mjs';
 import { competitors } from './data.mjs';
-import { E, ico, money, pct, compact, count, initials, ago, tone, barChart } from './ui.mjs';
+import { E, ico, money, pct, compact, count, initials, ago, tone, today } from './ui.mjs';
+import { columns, hbars, statTile } from './charts.mjs';
 import { photoSrc, strategyName, stageTag, taskRow, dueInfo } from './lab.mjs';
-import { agentOverview, agentTotals } from './agent.mjs';
+import { agentOverview, agentTotals, upcomingDates, staleClients } from './agent.mjs';
 
 /** Headline numbers for a property under its saved strategy. */
 export function headline(p) {
@@ -29,8 +30,10 @@ export function card(p) {
   <div class="property-footer">${stageTag(p.stage)}<label class="compare-toggle"><input type="checkbox" data-compare="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''}> Compare</label><button class="text-button" data-action="deal" data-id="${p.id}">Analyze</button></div></article>`;
 }
 
-function stat(label, value, detail, icon) {
-  return `<div class="kpi"><div class="kpi-label">${label}${ico(icon)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${detail}</div></div>`;
+let tileTint = 0;
+function stat(label, value, detail, icon, count = null, fmt = 'money') {
+  tileTint = (tileTint % 4) + 1;
+  return statTile({ label, value, sub: detail, icon, tint: tileTint, count, fmt });
 }
 
 export function overview() {
@@ -50,10 +53,19 @@ export function overview() {
   const summary = mode === 'investor'
     ? `${active.length} active ${active.length === 1 ? 'deal' : 'deals'} · ${open.length} open ${open.length === 1 ? 'action' : 'actions'}`
     : `${at.pending.length} under contract · ${at.active.length} active · ${open.length} open ${open.length === 1 ? 'action' : 'actions'}`;
-  const investing = `<div class="kpis">${stat('Active opportunities', active.length, `${compact(pipelineValue)} in purchase prices`, 'building')}${stat('Portfolio equity', compact(port.equity), `${port.count} owned · ${compact(port.value)} value`, 'wallet')}${stat('Portfolio cash flow', money(port.monthly) + '<small>/mo</small>', `Forecast ${money(port.forecast)}/mo`, 'chart')}${stat('Saved properties', state.properties.filter(p => p.saved).length, 'On your shortlist', 'bookmark')}</div>
-    <div class="split"><div class="card"><div class="section-heading"><h2>Acquisitions by stage</h2><button class="text-button" data-action="nav" data-view="pipeline">Open</button></div>${barChart(byStage)}</div>
-    <div class="card"><div class="section-heading"><h2>Cash flow leaders</h2><span class="micro muted">Monthly · active rentals</span></div>${barChart(ranked.map(x => ({ label: x.p.address.split(' ').slice(1).join(' ') || x.p.address, value: x.h.primary })), { format: money })}</div></div>`;
-  return `<div class="page-heading"><div><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p class="keep">${summary}${overdue ? ` · <b class="negative">${overdue} overdue</b>` : ''}</p></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
+  tileTint = 0;
+  const investing = `<div class="kpis">${stat('Active opportunities', String(active.length), `${compact(pipelineValue)} in purchase prices`, 'building', active.length, 'int')}${stat('Portfolio equity', compact(port.equity), `${port.count} owned · ${compact(port.value)} value`, 'wallet')}${stat('Portfolio cash flow', money(port.monthly) + '<small>/mo</small>', `Forecast ${money(port.forecast)}/mo`, 'chart', Math.round(port.monthly))}${stat('Saved properties', String(state.properties.filter(p => p.saved).length), 'On your shortlist', 'bookmark')}</div>
+    <div class="split"><div class="card chart-card"><div class="section-heading"><div><h2>Acquisitions by stage</h2><p class="micro muted">Purchase prices · tap a column</p></div><button class="text-button" data-action="nav" data-view="pipeline">Open</button></div>${columns(byStage.map(x => ({ ...x, label: x.label.replace('Due diligence', 'Diligence'), note: `${state.properties.filter(p => p.stage === x.label).length} properties`, action: 'nav', view: 'pipeline' })), { format: compact, title: 'Purchase price by acquisition stage' })}</div>
+    <div class="card chart-card"><div class="section-heading"><div><h2>Cash flow leaders</h2><p class="micro muted">Monthly, after debt and reserves · tap to open</p></div></div>${hbars(ranked.map(x => ({ label: x.p.address, value: x.h.primary, img: photoSrc(x.p), note: `${x.p.city} · ${strategyName(x.p.strategy)}`, action: 'deal', id: x.p.id })), { format: money, title: 'Monthly cash flow by property' })}</div></div>`;
+  const deadlines = upcomingDates(3).filter(r => r.n >= 0 && r.n <= 7);
+  const followUps = mode === 'investor' ? 0 : staleClients().length;
+  const dayLine = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const chips = [
+    overdue ? `<button class="today-chip bad" data-action="nav" data-view="tasks">${ico('clock')}<b>${overdue}</b> overdue ${overdue === 1 ? 'action' : 'actions'}</button>` : `<span class="today-chip good">${ico('check')}Nothing overdue</span>`,
+    ...deadlines.slice(0, 2).map(r => `<button class="today-chip" data-action="open-deal" data-id="${r.d.id}">${ico('calendar')}<b>${E(r.label.replace(' deadline', ''))}</b> ${r.n === 0 ? 'today' : r.n === 1 ? 'tomorrow' : 'in ' + r.n + 'd'} · ${E(r.d.name)}</button>`),
+    followUps ? `<button class="today-chip" data-action="nav" data-view="contacts">${ico('people')}<b>${followUps}</b> ${followUps === 1 ? 'client' : 'clients'} to follow up</button>` : '',
+  ].join('');
+  return `<div class="page-heading greeting"><div><p class="eyebrow keep">${dayLine}</p><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p class="keep">${summary}</p><div class="today-chips">${chips}</div></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
   <div class="overview-grid"><section class="overview-main">
     ${mode !== 'investor' ? `${mode === 'both' ? '<h2 class="band-title">Clients & deals</h2>' : ''}${agentOverview()}` : ''}
     ${mode !== 'agent' ? `${mode === 'both' ? '<h2 class="band-title">Investing</h2>' : ''}${investing}` : ''}

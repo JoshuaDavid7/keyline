@@ -3,6 +3,7 @@ import { commission, piti, affordability, sellerNet } from './finance.mjs';
 import { state, ui, DEAL_STAGES, CLIENT_STAGES, CONTACT_TYPES, KEY_DATES, findContact, findDeal } from './store.mjs';
 import { E, ico, money, pct, compact, initials, fmtDate, today, modal, ring } from './ui.mjs';
 import { strategyName } from './lab.mjs';
+import { areaChart, segBar, sparkline, statTile } from './charts.mjs';
 
 // ---------- Shared helpers ----------
 export const dealPrice = d => d.price || d.listPrice || 0;
@@ -38,6 +39,20 @@ export function agentTotals() {
     net: closedYtd.reduce((n, d) => n + dealMoney(d).net, 0),
     listings: active.filter(d => d.side !== 'Buyer').length,
   };
+}
+
+/** Closed GCI by month for the current year, plus the straight-line pace needed to reach the goal. */
+export function gciByMonth() {
+  const year = today().slice(0, 4), nowMonth = +today().slice(5, 7);
+  const months = Array.from({ length: nowMonth }, (_, i) => i + 1);
+  const labels = months.map(m => new Date(+year, m - 1, 1).toLocaleDateString('en-US', { month: 'short' }));
+  const monthly = months.map(m => state.deals.filter(d => d.stage === 'Closed' && (d.dates.closing || '').startsWith(`${year}-${String(m).padStart(2, '0')}`)).reduce((n, d) => n + gci(d), 0));
+  let run = 0;
+  const cumulative = monthly.map(v => (run += v));
+  const goal = state.settings.gciGoal || 0;
+  const dayOfYear = d => (d - new Date(+year, 0, 0)) / 864e5;
+  const pace = months.map(m => goal * Math.min(1, dayOfYear(m === nowMonth ? new Date(`${today()}T12:00:00`) : new Date(+year, m, 0)) / 365));
+  return { labels, monthly, cumulative, pace, counts: months.map(m => state.deals.filter(d => d.stage === 'Closed' && (d.dates.closing || '').startsWith(`${year}-${String(m).padStart(2, '0')}`)).length) };
 }
 
 export function upcomingDates(limit = 6) {
@@ -85,8 +100,7 @@ export function transactions() {
   const visible = DEAL_STAGES.filter(s => s !== 'Lost');
   const lost = state.deals.filter(d => d.stage === 'Lost').length;
   return `<div class="page-heading"><div><h1>Transactions</h1><p>Every listing and buyer deal from first conversation to closing, with dates, checklist and commission.</p></div><button class="button primary" data-action="new-deal">${ico('plus')}New transaction</button></div>
-  <div class="kpis">${kpi('Closed GCI · ' + today().slice(0, 4), money(t.closedGci), `${t.closedYtd.length} closings · ${compact(t.volume)} volume`, goal ? Math.min(100, t.closedGci / goal * 100) : null, goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} goal` : '')}
-  ${kpi('Pending GCI', money(t.pendingGci), `${t.pending.length} under contract`)}${kpi('Active pipeline GCI', money(t.activeGci + t.prospectGci), `${t.active.length} active · ${t.prospects.length} prospects`)}${kpi('Closing in 30 days', String(t.in30.length), t.in30.length ? t.in30.map(d => E(d.name)).join(', ') : 'None scheduled')}</div>
+  ${agentKpis(t, 'transactions')}
   ${mobileDeals(visible)}
   <div class="board d-only">${visible.map(s => { let ds = state.deals.filter(d => d.stage === s); const all = ds.length;
     if (s === 'Closed') ds = [...ds].sort((a, b) => (b.dates.closing || '').localeCompare(a.dates.closing || '')).slice(0, ui.showAllClosed ? Infinity : 5);
@@ -105,8 +119,34 @@ function mobileDeals(stages) {
   <div class="m-cards">${ds.map(dealCard).join('') || `<div class="empty">No transactions in ${E(ui.dealStage)}.<br><button class="button primary" style="margin-top:12px" data-action="new-deal">${ico('plus')}New transaction</button></div>`}</div></div>`;
 }
 
-function kpi(label, value, sub, progress = null, progressLabel = '') {
-  return `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div>${progress != null ? `<div class="meter" role="meter" aria-valuenow="${Math.round(progress)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><div class="kpi-sub">${progressLabel}</div>` : ''}</div>`;
+/** The agent KPI strip, shared by the dashboard and the Transactions page. */
+function agentKpis(t, where) {
+  const goal = state.settings.gciGoal || 0, g = gciByMonth();
+  const paceNow = g.pace.at(-1) || 0, ahead = t.closedGci - paceNow;
+  const next = t.in30.map(d => d.name).join(', ');
+  return `<div class="kpis">${statTile({ label: `Closed GCI · ${today().slice(0, 4)}`, value: money(t.closedGci), count: Math.round(t.closedGci), icon: 'chart', tint: 1,
+      spark: sparkline(g.cumulative, { title: 'Closed GCI so far this year' }),
+      delta: goal ? { text: `${compact(Math.abs(ahead))} ${ahead >= 0 ? 'ahead of' : 'behind'} goal pace`, up: ahead >= 0, good: ahead >= 0 } : null,
+      progress: goal ? Math.min(100, t.closedGci / goal * 100) : null, progressLabel: goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} goal · ${t.closedYtd.length} closings` : '' })}
+  ${statTile({ label: 'Pending GCI', value: money(t.pendingGci), count: Math.round(t.pendingGci), icon: 'doc', tint: 2, sub: `${t.pending.length} under contract${t.pending.length ? ' · ' + compact(t.pending.reduce((n, d) => n + dealPrice(d), 0)) + ' volume' : ''}`, action: where === 'overview' ? 'nav' : '', view: 'transactions' })}
+  ${where === 'overview'
+    ? statTile({ label: 'Active listings', value: String(t.listings), count: t.listings, fmt: 'int', icon: 'building', tint: 3, sub: `${t.active.length - t.listings} active ${t.active.length - t.listings === 1 ? 'buyer' : 'buyers'} · ${t.prospects.length} prospects`, action: 'nav', view: 'transactions' })
+    : statTile({ label: 'Active pipeline GCI', value: money(t.activeGci + t.prospectGci), count: Math.round(t.activeGci + t.prospectGci), icon: 'pipeline', tint: 3, sub: `${t.active.length} active · ${t.prospects.length} prospects` })}
+  ${where === 'overview'
+    ? statTile({ label: 'Clients to follow up', value: String(staleClients().length), count: staleClients().length, fmt: 'int', icon: 'people', tint: 4, sub: 'No contact in 14+ days', action: 'nav', view: 'contacts' })
+    : statTile({ label: 'Closing in 30 days', value: String(t.in30.length), count: t.in30.length, fmt: 'int', icon: 'calendar', tint: 4, sub: next ? E(next) : 'None scheduled' })}</div>`;
+}
+
+/** Cumulative closed GCI against the straight-line goal pace (same dollar scale, one axis). */
+function gciChart() {
+  const g = gciByMonth(), goal = state.settings.gciGoal || 0;
+  if (!g.monthly.some(v => v)) return '';
+  const series = [{ name: 'Closed GCI, year to date', values: g.cumulative, area: true }];
+  if (goal) series.push({ name: `Pace to ${compact(goal)} goal`, values: g.pace, muted: true });
+  const best = g.monthly.indexOf(Math.max(...g.monthly));
+  return `<section class="card chart-card"><div class="section-heading"><div><h2>Commission this year</h2><p class="micro muted">Hover or tap the chart for each month. Best month: <b>${g.labels[best]}</b> · ${money(g.monthly[best])}</p></div></div>
+  ${areaChart(g.labels, series, { height: 220, format: money, title: 'Closed GCI by month, cumulative, against goal pace' })}
+  <details class="chart-table"><summary>View as table</summary><div class="table-wrap"><table class="data-table"><thead><tr><th>Month</th><th>Closings</th><th>GCI</th><th>Year to date</th>${goal ? '<th>Goal pace</th>' : ''}</tr></thead><tbody>${g.labels.map((l, i) => `<tr><td>${l}</td><td>${g.counts[i]}</td><td>${money(g.monthly[i])}</td><td>${money(g.cumulative[i])}</td>${goal ? `<td>${money(g.pace[i])}</td>` : ''}</tr>`).join('')}</tbody></table></div></details></section>`;
 }
 
 function dealCard(d) {
@@ -181,9 +221,9 @@ export function calcResults() {
   const k = ui.calcTab, v = ui.calc[k];
   if (k === 'payment') {
     const p = piti(v);
-    const parts = [['Principal & interest', p.pi], ['Property tax', p.taxes], ['Insurance', p.insurance], ['HOA', p.hoa], ['PMI', p.pmi]].filter(x => x[1] > 0);
+    const parts = [['Principal & interest', p.pi], ['Property tax', p.taxes], ['Insurance', p.insurance], ['PMI', p.pmi], ['HOA', p.hoa]];
     return `<div class="result-hero"><small>Estimated monthly payment</small><div class="big mono">${money(p.total)}</div>${math(`P&amp;I = L·r / (1 − (1 + r)<sup>−n</sup>), L = ${money(p.loan)}, r = ${v.rate}%/12, n = ${v.years * 12}`)}</div>
-    <div class="card"><div class="stack-bar">${parts.map(([n, x], i) => `<span class="seg s${i}" style="width:${x / p.total * 100}%" title="${n}: ${money(x)}"></span>`).join('')}</div><div class="legend-list">${parts.map(([n, x], i) => `<div><i class="seg s${i}"></i><span>${n}</span><b class="mono">${money(x)}</b><small class="mono">${pct(x / p.total * 100, 0)}</small></div>`).join('')}</div>
+    <div class="card">${segBar(parts.map(([label, value]) => ({ label, value })), { format: money, title: 'Monthly payment' })}
     <div class="ledger" style="margin-top:14px">${row('Loan amount', money(p.loan))}${row('Down payment', money(p.down))}${row(`Closing costs (${v.closingPct}%)`, money(p.closing))}${row('Cash to close', money(p.cashToClose), true)}</div>${p.pmi ? `<p class="footnote">PMI applies because the down payment is under 20%. It usually drops off once the loan reaches 78–80% of the original value.</p>` : ''}</div>`;
   }
   if (k === 'afford') {
@@ -208,7 +248,7 @@ const ratio = (label, value, limit) => `<div class="ratio"><small>${label}</smal
 // ---------- Agent dashboard blocks ----------
 export function agentOverview() {
   const t = agentTotals(), goal = state.settings.gciGoal || 0, dates = upcomingDates(), stale = staleClients().slice(0, 5);
-  return `<div class="kpis">${kpi('Closed GCI · ' + today().slice(0, 4), money(t.closedGci), `${t.closedYtd.length} closings · net ${compact(t.net)}`, goal ? Math.min(100, t.closedGci / goal * 100) : null, goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} annual goal` : '')}${kpi('Pending GCI', money(t.pendingGci), `${t.pending.length} under contract`)}${kpi('Active listings', String(t.listings), `${t.active.length - t.listings} active buyers`)}${kpi('Clients to follow up', String(staleClients().length), 'No contact in 14+ days')}</div>
+  return `${agentKpis(t, 'overview')}${gciChart()}
   <div class="split"><section class="card"><div class="section-heading"><h2>Upcoming deadlines</h2><button class="text-button" data-action="nav" data-view="transactions">Transactions</button></div>${dates.length ? `<table class="data-table compact-table"><tbody>${dates.map(r => `<tr class="row-link" data-action="open-deal" data-id="${r.d.id}"><td><b>${E(r.label)}</b><small>${E(r.d.name)}</small></td><td class="num ${r.n < 0 ? 'negative' : r.n <= 3 ? 'warn-text' : ''}">${fmtDate(r.date)}<small>${rel(r.n)}</small></td></tr>`).join('')}</tbody></table>` : '<p class="empty-cell">No deadlines in the next 30 days.</p>'}</section>
   <section class="card"><div class="section-heading"><h2>Follow up</h2><button class="text-button" data-action="nav" data-view="contacts">Clients</button></div>${stale.length ? `<table class="data-table compact-table"><tbody>${stale.map(c => `<tr><td><div class="who"><span class="avatar sm">${E(initials(c.name))}</span><div><b>${E(c.name)}</b><small>${E(c.stage)} · ${E(c.type)}</small></div></div></td><td class="num warn-text">${c.lastContact ? rel(daysFrom(c.lastContact)) : 'Never'}</td><td class="row-actions"><button class="button small ghost" data-action="log-contact" data-id="${c.id}">${ico('check')}Contacted</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty-cell">Everyone is up to date.</p>'}</section></div>`;
 }

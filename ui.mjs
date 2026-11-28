@@ -123,37 +123,6 @@ export function imageToDataUrl(file, max = 960) {
 
 // ---------- Charts (inline SVG, no dependencies) ----------
 
-/** Vertical bars. items: [{label, value, tone?}] */
-export function barChart(items, { height = 180, format = compact } = {}) {
-  if (!items.length) return '<div class="empty small">No data yet.</div>';
-  const w = 100 / items.length;
-  const max = Math.max(1, ...items.map(i => Math.abs(i.value)));
-  const hasNeg = items.some(i => i.value < 0);
-  const zero = hasNeg ? 50 : 100;
-  const scale = hasNeg ? 50 : 100;
-  return `<div class="vchart" style="height:${height}px">${items.map(i => {
-    const h = Math.abs(i.value) / max * scale * 0.86;
-    const top = i.value >= 0 ? zero - h : zero;
-    return `<div class="vbar-col" style="width:${w}%" title="${E(i.label)}: ${E(format(i.value))}"><div class="vbar ${i.value < 0 ? 'neg' : ''} ${i.tone || ''}" style="top:${top}%;height:${Math.max(h, 0.6)}%"></div><span class="vbar-val" style="top:calc(${i.value >= 0 ? top : top + h}% ${i.value >= 0 ? '- 18px' : '+ 4px'})">${E(format(i.value))}</span><span class="vbar-label">${E(i.label)}</span></div>`;
-  }).join('')}${hasNeg ? '<div class="vchart-zero"></div>' : ''}</div>`;
-}
-
-/** Multi-series line chart. series: [{name, values:[...], cls}] with shared x labels. */
-export function lineChart(labels, series, { height = 220, format = compact } = {}) {
-  const W = 640, H = height, pad = { l: 58, r: 14, t: 14, b: 26 };
-  const all = series.flatMap(s => s.values);
-  let min = Math.min(0, ...all), max = Math.max(1, ...all);
-  if (max === min) max = min + 1;
-  const x = i => pad.l + (labels.length === 1 ? 0 : i / (labels.length - 1)) * (W - pad.l - pad.r);
-  const y = v => pad.t + (1 - (v - min) / (max - min)) * (H - pad.t - pad.b);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map(t => min + t * (max - min));
-  const grid = ticks.map(t => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${pad.l - 8}" y="${y(t) + 4}" text-anchor="end">${E(format(t))}</text>`).join('');
-  const step = Math.ceil(labels.length / 10);
-  const xl = labels.map((l, i) => (i % step === 0 || i === labels.length - 1 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${E(l)}</text>` : '')).join('');
-  const lines = series.map(s => `<polyline class="${s.cls}" points="${s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}"/>${s.values.map((v, i) => `<circle class="${s.cls}" cx="${x(i)}" cy="${y(v)}" r="3"><title>${E(s.name)} · ${E(labels[i])}: ${E(format(v))}</title></circle>`).join('')}`).join('');
-  return `<figure class="linechart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${E(series.map(s => s.name).join(', '))} by ${E('year')}">${grid}${min < 0 ? `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" class="zero"/>` : ''}${xl}${lines}</svg><figcaption>${series.map(s => `<span><i class="${s.cls}"></i>${E(s.name)}</span>`).join('')}</figcaption></figure>`;
-}
-
 /** Ring gauge for a 0-100 share. */
 export function ring(value, label) {
   const v = Math.max(0, Math.min(100, value ?? 0)), r = 30, c = 2 * Math.PI * r;
