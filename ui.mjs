@@ -60,11 +60,38 @@ export function modal(title, html, wide = false) {
 }
 export const closeModal = () => $('#dialog').open && $('#dialog').close();
 
+/** True when Keyline runs inside another page's frame (e.g. a shared link), where downloads, printing and pop-ups are blocked. */
+export const EMBEDDED = (() => { try { return window.self !== window.top; } catch { return true; } })();
+
+/** In-page confirmation (browser confirm() is blocked when embedded). Resolves true/false. */
+export function ask(message, { confirm = 'Continue', danger = false, title = 'Are you sure?' } = {}) {
+  const d = $('#confirm-dialog');
+  d.innerHTML = `<h2>${E(title)}</h2><p>${E(message)}</p><div class="dialog-actions"><button class="button" value="no" type="button">Cancel</button><button class="button ${danger ? 'danger-fill' : 'primary'}" value="yes" type="button">${E(confirm)}</button></div>`;
+  return new Promise(resolve => {
+    const done = ok => { d.close(); resolve(ok); };
+    d.querySelectorAll('button').forEach(b => { b.onclick = () => done(b.value === 'yes'); });
+    d.oncancel = e => { e.preventDefault(); done(false); };
+    d.showModal();
+    d.querySelector('[value=yes]').focus();
+  });
+}
+
 export function download(content, name, type = 'text/plain') {
+  if (EMBEDDED && typeof content === 'string') return copyDialog(content, name);
   const url = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
   const a = document.createElement('a');
   a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Where files can't be downloaded, show the content with a Copy button instead. */
+function copyDialog(content, name) {
+  modal(`Copy ${name}`, `<p class="small muted">Downloads are blocked in this shared view. Copy the text below and paste it into a file named <b>${E(name)}</b>, or open Keyline directly in a browser to download.</p><textarea id="copy-text" class="field copy-text" readonly>${E(content)}</textarea><div class="dialog-actions"><button class="button" data-action="close">Close</button><button class="button primary" id="copy-btn" type="button">${ico('copy')}Copy to clipboard</button></div>`);
+  $('#copy-btn').onclick = async () => {
+    const t = $('#copy-text');
+    try { await navigator.clipboard.writeText(content); toast('Copied to clipboard.'); }
+    catch { t.focus(); t.select(); toast('Press ⌘C / Ctrl+C to copy the selected text.'); }
+  };
 }
 
 /** Downscale an uploaded image to a JPEG data URL so it fits comfortably in browser storage. */

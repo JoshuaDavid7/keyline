@@ -1,7 +1,8 @@
 // Keyline app shell: routing, rendering and event handling.
 import { withDefaults, DEFAULTS } from './finance.mjs';
 import { state, ui, persist, log, migrate, replaceState, resetToSample, startEmpty, snapshot, undo, uid, findProperty, STAGES } from './store.mjs';
-import { $, $$, E, ico, toast, closeModal, download, imageToDataUrl, today } from './ui.mjs';
+import { $, $$, E, ico, toast, closeModal, download, imageToDataUrl, today, ask, EMBEDDED } from './ui.mjs';
+import { tour, maybeShowTour } from './tour.mjs';
 import { lab, labResults, matchSummary, currentProperty } from './lab.mjs';
 import { overview, opportunities, pipeline, tasks, contacts, compare, portfolio, research } from './views.mjs';
 import * as D from './dialogs.mjs';
@@ -42,7 +43,12 @@ function save(message) {
 
 function nav(to, id) {
   if (!VIEWS[to]) return;
-  if (ui.view === 'lab' && ui.dirty && !(to === 'lab' && !id) && !confirm('You have unsaved assumption changes. Leave without saving?')) return;
+  if (ui.view === 'lab' && ui.dirty && !(to === 'lab' && !id)) {
+    ask('Your changes to this analysis have not been saved.', { title: 'Leave the deal lab?', confirm: 'Leave without saving', danger: true }).then(ok => {
+      if (ok) { ui.dirty = false; nav(to, id); } else { history.replaceState(null, '', `#lab/${ui.selected}`); render(); }
+    });
+    return;
+  }
   if (id && id !== ui.selected) { ui.selected = id; ui.labTab = 'summary'; }
   ui.view = to;
   history.replaceState(null, '', `#${to}${to === 'lab' && ui.selected ? '/' + ui.selected : ''}`);
@@ -57,7 +63,7 @@ function shell() {
   return `<aside class="sidebar" aria-label="Main navigation"><div class="brand"><svg class="brandmark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V12L16 5l11 7v14M12 26V15l8-5M20 26v-9" stroke-width="2.5"/></svg>keyline<span style="color:#a8c476">.</span></div>
   <button class="workspace" data-action="settings" title="Workspace settings"><div class="workspace-avatar">${E(state.settings.workspace[0] || 'K')}</div><div><strong>${E(state.settings.workspace)}</strong><div class="micro" style="color:#93ab9a;margin-top:3px">${state.properties.length} properties · ${state.contacts.length} people</div></div></button>
   <div class="nav-label">WORKSPACE</div><nav class="nav">${Object.entries(VIEWS).map(([v, [name, icon]]) => `<button data-action="nav" data-view="${v}" class="${ui.view === v ? 'active' : ''}" ${ui.view === v ? 'aria-current="page"' : ''}>${ico(icon)}${name}${v === 'opportunities' ? `<span class="nav-count">${state.properties.length}</span>` : v === 'tasks' && open ? `<span class="nav-count">${open}</span>` : v === 'compare' && ui.compare.length ? `<span class="nav-count">${ui.compare.length}</span>` : ''}</button>`).join('')}</nav>
-  <div class="sidebar-bottom"><button class="sidebar-link" data-action="settings">${ico('gear')}Workspace & data</button><div class="profile"><div class="avatar">${E((state.settings.owner || 'Y')[0])}</div><div><strong>${E(state.settings.owner)}</strong><small>Saved in this browser</small></div></div></div></aside>
+  <div class="sidebar-bottom"><button class="sidebar-link" data-action="tour">${ico('spark')}Take the tour</button><button class="sidebar-link" data-action="settings">${ico('gear')}Workspace & data</button><div class="profile"><div class="avatar">${E((state.settings.owner || 'Y')[0])}</div><div><strong>${E(state.settings.owner)}</strong><small>Saved in this browser</small></div></div></div></aside>
   <main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation">${ico('menu')}</button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span>/</span>${VIEWS[ui.view][0]}</div>
   <form class="search-box" id="global-search" role="search">${ico('search')}<input name="query" aria-label="Search properties" placeholder="Search properties, markets…" value="${E(ui.filters.query)}"><kbd class="hide-sm">/</kbd></form>
   <div class="top-actions"><button class="icon-button" data-action="palette" aria-label="Quick find" title="Quick find (⌘K)">${ico('command')}</button><button class="icon-button" data-action="backup" aria-label="Export workspace backup" title="Export workspace backup">${ico('download')}</button><button class="button primary" data-action="new-property" aria-label="Add property">${ico('plus')}<span>Add property</span></button></div></header>
@@ -106,8 +112,23 @@ function removeProperty(pid) {
   toast(`${p.address} deleted.`, { label: 'Undo', action: 'undo' });
 }
 
+/** Shared view: printing is blocked, so show the brief full-screen inside the app. */
+function showBrief(pid) {
+  closeModal();
+  document.getElementById('brief-view')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'brief-view';
+  wrap.innerHTML = `<div class="brief-bar"><span>Deal brief preview · to print or save as PDF, open Keyline in your own browser</span><button class="button" data-action="close-brief">${ico('close')}Close</button></div>`;
+  const frame = document.createElement('iframe');
+  frame.title = 'Deal brief';
+  frame.srcdoc = D.briefHtml(pid).replace('<head>', `<head><base href="${new URL('.', location.href).href}">`).replace(/<button class="noprint"[^>]*>.*?<\/button>/, '');
+  wrap.append(frame);
+  document.body.append(wrap);
+}
+
 /** Print the brief from a hidden frame so pop-up blockers never get in the way. */
 function printBrief(pid) {
+  if (EMBEDDED) return showBrief(pid);
   document.getElementById('print-frame')?.remove();
   const frame = document.createElement('iframe');
   frame.id = 'print-frame';
@@ -160,13 +181,13 @@ const ACTIONS = {
   'download-brief-txt': el => download(D.briefText(el.dataset.id), 'keyline-deal-brief.txt'),
   'new-property': () => D.propertyForm(),
   'edit-property': el => D.propertyForm(el.dataset.id),
-  'delete-property': el => { const p = findProperty(el.dataset.id); if (confirm(`Delete ${p.address} and its actions? You can undo right after.`)) removeProperty(p.id); },
+  'delete-property': async el => { const p = findProperty(el.dataset.id); if (await ask(`${p.address} and its next actions will be removed. You can undo right after.`, { title: 'Delete this property?', confirm: 'Delete', danger: true })) removeProperty(p.id); },
   duplicate: el => { const p = findProperty(el.dataset.id); const copy = { ...structuredClone(p), id: uid('p'), address: `${p.address} (copy)`, stage: 'New lead', created: new Date().toISOString(), actuals: null, custom: true }; state.properties.unshift(copy); log(`Duplicated ${p.address}`); save('Property duplicated.'); nav('lab', copy.id); },
   photo: el => D.photoDialog(el.dataset.id),
   'pick-photo': el => { const p = findProperty(el.dataset.id); p.photo = Number(el.dataset.value); p.photoData = ''; save('Photo updated.'); closeModal(); render(); },
   'new-contact': () => D.contactForm(),
   'edit-contact': el => D.contactForm(el.dataset.id),
-  'delete-contact': el => { const c = state.contacts.find(x => x.id === el.dataset.id); if (!confirm(`Delete ${c.name}? Linked properties will be unlinked.`)) return; snapshot(`Deleted ${c.name}`); state.contacts = state.contacts.filter(x => x.id !== c.id); state.properties.forEach(p => { if (p.contact === c.id) p.contact = ''; }); log(`Deleted ${c.name}`); save(); closeModal(); render(); toast(`${c.name} deleted.`, { label: 'Undo', action: 'undo' }); },
+  'delete-contact': async el => { const c = state.contacts.find(x => x.id === el.dataset.id); if (!(await ask(`Properties linked to ${c.name} will be unlinked. You can undo right after.`, { title: `Delete ${c.name}?`, confirm: 'Delete', danger: true }))) return; snapshot(`Deleted ${c.name}`); state.contacts = state.contacts.filter(x => x.id !== c.id); state.properties.forEach(p => { if (p.contact === c.id) p.contact = ''; }); log(`Deleted ${c.name}`); save(); closeModal(); render(); toast(`${c.name} deleted.`, { label: 'Undo', action: 'undo' }); },
   'contact-matches': el => D.contactMatches(el.dataset.id),
   'new-task': () => D.taskForm(),
   'edit-task': el => D.taskForm(el.dataset.id),
@@ -176,12 +197,14 @@ const ACTIONS = {
   'clear-compare': () => { ui.compare = []; render(); },
   settings: () => D.settingsDialog(),
   palette: () => D.palette(),
+  tour: () => tour(),
   close: closeModal,
+  'close-brief': () => document.getElementById('brief-view')?.remove(),
   undo: () => { if (undo()) { ui.draft = null; if (!findProperty(ui.selected)) ui.selected = state.properties[0]?.id; render(); toast('Restored.'); } },
   backup: () => { download(JSON.stringify({ app: 'keyline', exportedAt: new Date().toISOString(), ...state }, null, 2), `keyline-backup-${today()}.json`, 'application/json'); toast('Workspace backup downloaded.'); },
   'export-csv': () => { D.exportCSV(); toast('CSV downloaded.'); },
-  'reset-sample': () => { if (state.properties.length && !confirm('Replace everything in this browser with the sample workspace?')) return; snapshot('Reset'); resetToSample(); ui.isSample = true; afterReplace('Sample workspace loaded.'); },
-  'reset-empty': () => { if (state.properties.length && !confirm('Start with an empty workspace? Everything in this browser will be cleared (you can undo right after).')) return; snapshot('Reset'); startEmpty(); ui.isSample = false; afterReplace('Empty workspace ready. Add your first property.'); },
+  'reset-sample': async () => { if (state.properties.length && !(await ask('Everything in this browser is replaced with the fictional sample workspace. You can undo right after.', { title: 'Load the sample workspace?', confirm: 'Load sample' }))) return; snapshot('Reset'); resetToSample(); ui.isSample = true; afterReplace('Sample workspace loaded.'); },
+  'reset-empty': async () => { if (state.properties.length && !(await ask('All properties, people and actions in this browser are cleared. You can undo right after.', { title: 'Start with an empty workspace?', confirm: 'Clear and start fresh', danger: true }))) return; snapshot('Reset'); startEmpty(); ui.isSample = false; afterReplace('Empty workspace ready. Add your first property.'); },
   'dismiss-sample': () => { ui.isSample = false; save(); render(); },
   'research-filter': el => { ui.researchFilter = el.dataset.value; render(); },
   'research-download': () => download(D.researchText(), 'keyline-research-and-roadmap.txt'),
@@ -222,7 +245,7 @@ document.addEventListener('change', async e => {
   } else if (el.id === 'import-file' && el.files[0]) {
     try {
       const data = migrate(JSON.parse(await el.files[0].text()));
-      if (!confirm(`Restore ${data.properties.length} properties, ${data.contacts.length} people and ${data.tasks.length} actions? This replaces the current workspace (you can undo right after).`)) return;
+      if (!(await ask(`${data.properties.length} properties, ${data.contacts.length} people and ${data.tasks.length} actions will replace the current workspace. You can undo right after.`, { title: 'Restore this backup?', confirm: 'Restore' }))) return;
       snapshot('Restore'); replaceState(data); ui.isSample = false; afterReplace('Backup restored.');
     } catch (err) { toast(err.message || 'That file could not be read.'); }
   }
@@ -353,3 +376,4 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.ser
 
 parseHash();
 render();
+maybeShowTour();
