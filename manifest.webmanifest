@@ -1,0 +1,11 @@
+{
+  "name": "Keyline Real Estate Workspace",
+  "short_name": "Keyline",
+  "description": "Underwrite deals, track your pipeline and portfolio.",
+  "start_url": "./#overview",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7f4",
+  "theme_color": "#172723",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
