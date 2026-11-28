@@ -2,7 +2,7 @@
 import { analyze, scenario, project, brrrr, flip, withDefaults, compValue } from './finance.mjs';
 import { state, ui, STAGES, findProperty, findContact } from './store.mjs';
 import { competitors } from './data.mjs';
-import { E, ico, money, pct, count, modal, download, fmtDate, today } from './ui.mjs';
+import { E, ico, money, pct, count, modal, download, fmtDate, today, EMBEDDED } from './ui.mjs';
 import { photoSrc, strategyName, FIELDS } from './lab.mjs';
 import { headline } from './views.mjs';
 
@@ -103,6 +103,7 @@ export function paletteItems(q) {
     { label: 'Add person', sub: 'Action', icon: 'plus', action: 'new-contact', hay: 'new add person contact investor agent' },
     { label: 'Export backup', sub: 'Data', icon: 'download', action: 'backup', hay: 'export backup download json' },
     { label: 'Restore backup / settings', sub: 'Data', icon: 'gear', action: 'settings', hay: 'import restore settings workspace reset' },
+    { label: 'Take the tour', sub: 'Help', icon: 'spark', action: 'tour', hay: 'tour help guide intro welcome slides how' },
   ];
   return (q ? items.filter(i => i.hay.toLowerCase().includes(q) || i.label.toLowerCase().includes(q)) : items.filter(i => i.icon === 'building' || i.sub.startsWith('Action'))).slice(0, 9);
 }
@@ -119,7 +120,7 @@ export function brief(pid) {
   modal('Property decision brief', `<div class="brief-header"><img src="${photoSrc(p)}" alt=""><div><span class="tag">${E(p.stage)}</span><h2>${E(p.address)}</h2><p class="small muted">${E(p.city)} · ${E(strategyName(p.strategy))}</p></div></div>
   <div class="brief-grid"><div><small>Purchase price</small><b>${money(p.assumptions.price)}</b></div><div><small>${h.primaryLabel}</small><b>${money(h.primary)}</b></div><div><small>${h.secondaryLabel}</small><b>${h.secondary === Infinity ? '∞' : pct(h.secondary)}</b></div></div>
   <div class="evidence"><h3>A one-page brief for your investor, lender or partner</h3><p>Includes photo, key metrics, every assumption, scenarios, the 10-year projection, comps, notes and open actions. Use your browser’s print dialog to save it as a PDF.</p></div>
-  <div class="dialog-actions"><button class="button" data-action="download-brief-txt" data-id="${pid}">${ico('download')}Plain text</button><span style="flex:1"></span><button class="button primary" data-action="print-brief" data-id="${pid}">${ico('print')}Print / save PDF</button></div>`);
+  <div class="dialog-actions"><button class="button" data-action="download-brief-txt" data-id="${pid}">${ico('download')}Plain text</button><span style="flex:1"></span><button class="button primary" data-action="print-brief" data-id="${pid}">${ico('print')}${EMBEDDED ? 'View brief' : 'Print / save PDF'}</button></div>`);
 }
 
 export function briefHtml(pid) {
