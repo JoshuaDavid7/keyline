@@ -1,22 +1,33 @@
 // Keyline app shell: routing, rendering and event handling.
 import { withDefaults, DEFAULTS } from './finance.mjs';
-import { state, ui, persist, log, migrate, replaceState, resetToSample, startEmpty, snapshot, undo, uid, findProperty, STAGES } from './store.mjs';
+import { state, ui, persist, log, migrate, replaceState, resetToSample, startEmpty, snapshot, undo, uid, findProperty, findDeal, findContact, STAGES, DEAL_STAGES, KEY_DATES, CHECKLISTS } from './store.mjs';
 import { $, $$, E, ico, toast, closeModal, download, imageToDataUrl, today, ask, EMBEDDED } from './ui.mjs';
 import { tour, maybeShowTour } from './tour.mjs';
 import { lab, labResults, matchSummary, currentProperty } from './lab.mjs';
-import { overview, opportunities, pipeline, tasks, contacts, compare, portfolio, research } from './views.mjs';
+import { overview, opportunities, pipeline, tasks, compare, portfolio, research } from './views.mjs';
+import { clients, transactions, calculators, calcResults, dealDetail, dealForm, CALC_DEFAULTS } from './agent.mjs';
 import * as D from './dialogs.mjs';
 
 const VIEWS = {
-  overview: ['Overview', 'grid', overview], opportunities: ['Opportunities', 'search', opportunities], lab: ['Deal lab', 'flask', lab],
-  pipeline: ['Pipeline', 'pipeline', pipeline], tasks: ['Next actions', 'tasks', tasks], compare: ['Compare', 'compare', compare],
-  portfolio: ['Portfolio', 'wallet', portfolio], contacts: ['People', 'people', contacts], research: ['Research & roadmap', 'book', research],
+  overview: ['Overview', 'grid', overview], tasks: ['Next actions', 'tasks', tasks],
+  contacts: ['Clients', 'people', clients], transactions: ['Transactions', 'key', transactions],
+  opportunities: ['Properties', 'building', opportunities], lab: ['Deal analysis', 'flask', lab],
+  pipeline: ['Acquisitions', 'pipeline', pipeline], compare: ['Compare', 'compare', compare], portfolio: ['Portfolio', 'wallet', portfolio],
+  calculators: ['Calculators', 'chart', calculators], research: ['Product research', 'book', research],
 };
+/** Navigation groups per workspace mode. */
+const NAV = {
+  agent: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Properties', ['opportunities', 'lab']], ['Tools', ['calculators']]],
+  investor: [['', ['overview', 'tasks']], ['Investing', ['opportunities', 'lab', 'pipeline', 'compare', 'portfolio']], ['Relationships', ['contacts']], ['Tools', ['calculators']]],
+  both: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Investing', ['opportunities', 'lab', 'pipeline', 'compare', 'portfolio']], ['Tools', ['calculators']]],
+};
+const label = v => (v === 'contacts' && state.settings.mode === 'investor' ? 'Contacts' : VIEWS[v][0]);
 
 Object.assign(ui, {
   view: 'overview', selected: state.properties[0]?.id, draft: null, labType: 'Rental', labTab: 'summary', dirty: false,
   filters: { strategy: 'All', city: 'All markets', stage: 'All stages', sort: 'recent', query: '', saved: false },
   taskFilter: 'open', researchFilter: 'All', compare: [],
+  clientFilter: { group: 'All', stage: 'All stages', query: '' }, calcTab: 'payment', calc: structuredClone(CALC_DEFAULTS), newMenu: false,
   offerTargets: { coc: 8, cashflow: 200, cap: 7, flipProfit: 30000, flipRoi: 20, brrrrCashflow: 150 },
 });
 
@@ -60,23 +71,33 @@ function nav(to, id) {
 
 function shell() {
   const open = state.tasks.filter(t => !t.done).length;
-  return `<aside class="sidebar" aria-label="Main navigation"><div class="brand"><svg class="brandmark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V12L16 5l11 7v14M12 26V15l8-5M20 26v-9" stroke-width="2.5"/></svg>keyline<span style="color:#a8c476">.</span></div>
-  <button class="workspace" data-action="settings" title="Workspace settings"><div class="workspace-avatar">${E(state.settings.workspace[0] || 'K')}</div><div><strong>${E(state.settings.workspace)}</strong><div class="micro" style="color:#93ab9a;margin-top:3px">${state.properties.length} properties · ${state.contacts.length} people</div></div></button>
-  <div class="nav-label">WORKSPACE</div><nav class="nav">${Object.entries(VIEWS).map(([v, [name, icon]]) => `<button data-action="nav" data-view="${v}" class="${ui.view === v ? 'active' : ''}" ${ui.view === v ? 'aria-current="page"' : ''}>${ico(icon)}${name}${v === 'opportunities' ? `<span class="nav-count">${state.properties.length}</span>` : v === 'tasks' && open ? `<span class="nav-count">${open}</span>` : v === 'compare' && ui.compare.length ? `<span class="nav-count">${ui.compare.length}</span>` : ''}</button>`).join('')}</nav>
-  <div class="sidebar-bottom"><button class="sidebar-link" data-action="tour">${ico('spark')}Take the tour</button><button class="sidebar-link" data-action="settings">${ico('gear')}Workspace & data</button><div class="profile"><div class="avatar">${E((state.settings.owner || 'Y')[0])}</div><div><strong>${E(state.settings.owner)}</strong><small>Saved in this browser</small></div></div></div></aside>
-  <main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation">${ico('menu')}</button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span>/</span>${VIEWS[ui.view][0]}</div>
-  <form class="search-box" id="global-search" role="search">${ico('search')}<input name="query" aria-label="Search properties" placeholder="Search properties, markets…" value="${E(ui.filters.query)}"><kbd class="hide-sm">/</kbd></form>
-  <div class="top-actions"><button class="icon-button" data-action="palette" aria-label="Quick find" title="Quick find (⌘K)">${ico('command')}</button><button class="icon-button" data-action="backup" aria-label="Export workspace backup" title="Export workspace backup">${ico('download')}</button><button class="button primary" data-action="new-property" aria-label="Add property">${ico('plus')}<span>Add property</span></button></div></header>
-  ${ui.isSample ? `<div class="sample-banner">You're exploring a sample workspace with fictional data. <button class="link-quiet" data-action="reset-empty">Start fresh</button> or <button class="link-quiet" data-action="dismiss-sample">keep these examples</button>.</div>` : ''}
+  const counts = { tasks: open, contacts: state.contacts.length, transactions: state.deals.filter(d => !['Closed', 'Lost'].includes(d.stage)).length, opportunities: state.properties.length, compare: ui.compare.length };
+  const navItem = v => `<button data-action="nav" data-view="${v}" class="${ui.view === v ? 'active' : ''}" ${ui.view === v ? 'aria-current="page"' : ''}>${ico(VIEWS[v][1])}<span>${label(v)}</span>${counts[v] ? `<span class="nav-count">${counts[v]}</span>` : ''}</button>`;
+  return `<aside class="sidebar" aria-label="Main navigation"><div class="brand"><svg class="brandmark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V12L16 5l11 7v14M12 26V15l8-5M20 26v-9"/></svg><span>keyline</span></div>
+  <button class="workspace" data-action="settings" title="Workspace settings"><span class="workspace-avatar">${E((state.settings.workspace[0] || 'K').toUpperCase())}</span><span class="workspace-text"><strong>${E(state.settings.workspace)}</strong><small>${{ agent: 'Agent workspace', investor: 'Investor workspace', both: 'Agent + investor' }[state.settings.mode]}</small></span>${ico('gear')}</button>
+  <nav class="nav">${NAV[state.settings.mode].map(([title, items]) => `${title ? `<div class="nav-label">${title}</div>` : ''}${items.map(navItem).join('')}`).join('')}</nav>
+  <div class="sidebar-bottom"><button class="sidebar-link" data-action="tour">${ico('spark')}Product tour</button><button class="sidebar-link" data-action="settings">${ico('gear')}Settings & data</button><div class="profile"><span class="avatar">${E((state.settings.owner || 'Y')[0].toUpperCase())}</span><div><strong>${E(state.settings.owner)}</strong><small>${ui.storageUnavailable ? 'Storage unavailable' : 'Saved on this device'}</small></div></div></div></aside>
+  <main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation">${ico('menu')}</button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span class="sep">/</span><b>${label(ui.view)}</b></div>
+  <button class="search-box" data-action="palette" aria-label="Search everything">${ico('search')}<span>Search clients, deals, properties…</span><kbd>⌘K</kbd></button>
+  <div class="top-actions"><button class="icon-button" data-action="backup" aria-label="Export workspace backup" title="Export backup">${ico('download')}</button><div class="new-menu"><button class="button primary" data-action="toggle-new" aria-haspopup="menu" aria-expanded="${ui.newMenu}">${ico('plus')}<span>New</span></button>${ui.newMenu ? `<div class="menu" role="menu">${state.settings.mode !== 'investor' ? `<button role="menuitem" data-action="new-contact">${ico('people')}Client<kbd>C</kbd></button><button role="menuitem" data-action="new-deal">${ico('key')}Transaction<kbd>D</kbd></button>` : `<button role="menuitem" data-action="new-contact">${ico('people')}Contact<kbd>C</kbd></button>`}<button role="menuitem" data-action="new-property">${ico('building')}Property<kbd>N</kbd></button><button role="menuitem" data-action="new-task">${ico('tasks')}Next action<kbd>T</kbd></button></div>` : ''}</div></div></header>
+  ${ui.isSample ? `<div class="sample-banner"><span class="dot-live"></span>Sample workspace with fictional data. <button class="link-quiet" data-action="reset-empty">Start fresh</button><span class="muted">or</span><button class="link-quiet" data-action="dismiss-sample">keep the examples</button></div>` : ''}
   <div class="content" id="content"></div></main>`;
 }
 
+function applyTheme() {
+  const t = state.settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+
 function render() {
+  applyTheme();
+  if (!NAV[state.settings.mode].some(([, v]) => v.includes(ui.view)) && !['research'].includes(ui.view)) ui.view = 'overview';
   if (ui.view === 'lab' && !ui.draft) loadDraft();
   $('#app').innerHTML = shell();
   $('#content').innerHTML = VIEWS[ui.view][2]();
   if (ui.view === 'lab' && ui.draft) $('#lab-results').innerHTML = labResults();
-  document.title = `${VIEWS[ui.view][0]} · Keyline`;
+  document.title = `${label(ui.view)} · Keyline`;
 }
 
 function refreshLab() {
@@ -196,6 +217,18 @@ const ACTIONS = {
   'edit-actuals': el => D.actualsForm(el.dataset.id),
   'clear-compare': () => { ui.compare = []; render(); },
   settings: () => D.settingsDialog(),
+  'toggle-new': () => { ui.newMenu = !ui.newMenu; render(); },
+  'client-group': el => { ui.clientFilter.group = el.dataset.value; render(); },
+  'client-stage': el => { ui.clientFilter.stage = ui.clientFilter.stage === el.dataset.value ? 'All stages' : el.dataset.value; render(); },
+  'log-contact': el => { const c = findContact(el.dataset.id); c.lastContact = today(); log(`Contacted ${c.name}`); save(`Logged contact with ${c.name}.`); render(); },
+  'new-deal': () => dealForm(),
+  'edit-deal': el => dealForm(el.dataset.id),
+  'open-deal': el => dealDetail(el.dataset.id),
+  'delete-deal': async el => { const d = findDeal(el.dataset.id); if (!(await ask(`${d.name} and its checklist will be removed. You can undo right after.`, { title: 'Delete this transaction?', confirm: 'Delete', danger: true }))) return; snapshot('Deleted transaction'); state.deals = state.deals.filter(x => x.id !== d.id); state.tasks = state.tasks.filter(t => t.deal !== d.id); log(`Deleted ${d.name}`); save(); closeModal(); render(); toast(`${d.name} deleted.`, { label: 'Undo', action: 'undo' }); },
+  'new-task-deal': el => { const d = findDeal(el.dataset.id); D.taskForm(undefined, { deal: d.id, contact: d.client, property: d.property }); },
+  'show-closed': () => { ui.showAllClosed = !ui.showAllClosed; render(); },
+  'calc-tab': el => { ui.calcTab = el.dataset.value; render(); },
+  'calc-reset': () => { ui.calc[ui.calcTab] = structuredClone(CALC_DEFAULTS[ui.calcTab]); render(); },
   palette: () => D.palette(),
   tour: () => tour(),
   close: closeModal,
@@ -218,6 +251,8 @@ function afterReplace(message) {
 }
 
 document.addEventListener('click', e => {
+  if (ui.newMenu && !e.target.closest('.new-menu')) { ui.newMenu = false; $('.new-menu .menu')?.remove(); $('[data-action="toggle-new"]')?.setAttribute('aria-expanded', 'false'); }
+  if (ui.newMenu && e.target.closest('.menu [data-action]')) { ui.newMenu = false; $('.new-menu .menu')?.remove(); }
   const el = e.target.closest('[data-action]');
   if (!el || el.disabled) return;
   const fn = ACTIONS[el.dataset.action];
@@ -233,6 +268,9 @@ document.addEventListener('change', async e => {
   else if (el.id === 'linked-contact') { currentProperty().contact = el.value; save('Person linked.'); $('#match-summary').innerHTML = matchSummary(currentProperty()); }
   else if (el.id === 'deal-stage') { setStage(currentProperty(), el.value); render(); }
   else if (el.classList.contains('stage-select')) { setStage(findProperty(el.dataset.id), el.value); render(); }
+  else if (el.id === 'deal-stage-select') { const d = findDeal(el.dataset.id); d.stage = el.value; if (el.value === 'Closed' && !d.dates.closing) d.dates.closing = today(); log(`${d.name} moved to ${d.stage}`); save(`Moved to ${d.stage}.`); render(); dealDetail(d.id); }
+  else if (el.dataset.dealCheck) { const d = findDeal(el.dataset.dealCheck); const item = d.checklist.find(x => x.id === el.dataset.item); item.done = el.checked; if (el.checked) log(`${d.name}: ${item.label}`); save(); render(); dealDetail(d.id); }
+  else if (el.id === 'contact-type') D.syncContactFields();
   else if (el.id === 'rehab-financed') { ui.draft.flipRehabFinanced = el.checked ? 1 : 0; ui.dirty = true; refreshLab(); }
   else if (el.dataset.compare) {
     const id = el.dataset.compare;
@@ -254,6 +292,9 @@ document.addEventListener('change', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'palette-input') return D.paletteResults(el.value);
+  if (el.id === 'property-search') { ui.filters.query = el.value; const pos = el.selectionStart; render(); const again = $('#property-search'); again.focus(); again.setSelectionRange(pos, pos); return; }
+  if (el.id === 'client-search') { ui.clientFilter.query = el.value; const pos = el.selectionStart; render(); const again = $('#client-search'); again.focus(); again.setSelectionRange(pos, pos); return; }
+  if (el.dataset.calc) { if (el.value === '' || !Number.isFinite(+el.value)) return; ui.calc[ui.calcTab][el.dataset.calc] = +el.value; $('#calc-results').innerHTML = calcResults(); return; }
   if (el.dataset.offerTarget) { if (el.value !== '' && Number.isFinite(+el.value)) { ui.offerTargets[el.dataset.offerTarget] = +el.value; const pos = el.selectionStart; const key = el.dataset.offerTarget; refreshLab(); const again = document.querySelector(`[data-offer-target="${key}"]`); again?.focus(); try { again?.setSelectionRange(pos, pos); } catch { /* number inputs */ } } return; }
   if (!el.dataset.assumption) return;
   if (!$('#assumption-form').checkValidity()) { $('#lab-results').innerHTML = '<div class="card validation">Enter a valid value in each highlighted field to calculate results.</div>'; return; }
@@ -288,14 +329,27 @@ document.addEventListener('submit', e => {
     }
     case 'contact-form': {
       const cid = form.dataset.id || uid('c');
-      const c = { id: cid, name: d.name.trim(), role: d.role, email: d.email.trim(), phone: d.phone.trim(), market: d.market.trim(), budget: +d.budget, strategy: d.strategy, minCoc: +d.minCoc, note: d.note };
+      const prev = findContact(cid) || {};
+      const c = { ...prev, id: cid, name: d.name.trim(), type: d.type, role: d.type, stage: d.stage, source: d.source.trim(), email: d.email.trim(), phone: d.phone.trim(), market: d.market.trim(), lastContact: d.lastContact,
+        budget: +d.budget || 0, preapproved: +d.preapproved || 0, timeline: d.timeline, minBeds: +d.minBeds || 0, strategy: d.strategy, minCoc: +d.minCoc || 0, note: d.note };
       const i = state.contacts.findIndex(x => x.id === cid);
       if (i < 0) { state.contacts.push(c); log(`Added ${c.name}`); } else state.contacts[i] = c;
-      save('Person saved.'); closeModal(); render();
+      save(i < 0 ? `${c.name} added.` : 'Saved.'); closeModal(); render();
+      break;
+    }
+    case 'deal-form': {
+      const id = form.dataset.id;
+      const prev = id ? findDeal(id) : null;
+      const deal = { ...(prev || { id: uid('d'), created: new Date().toISOString(), property: '' }), name: d.name.trim(), side: d.side, stage: d.stage, client: d.client, source: d.source.trim(), address: d.address.trim(),
+        listPrice: +d.listPrice || 0, price: +d.price || 0, ratePct: +d.ratePct, referralPct: +d.referralPct || 0, splitPct: +d.splitPct, fee: +d.fee || 0, note: d.note,
+        dates: Object.fromEntries(KEY_DATES.map(([k]) => [k, d[`date-${k}`] || ''])) };
+      if (!prev || prev.side !== deal.side) { const done = new Set((prev?.checklist || []).filter(x => x.done).map(x => x.label)); deal.checklist = CHECKLISTS[deal.side].map((label, n) => ({ id: `${deal.id}-${n}-${Date.now()}`, label, done: done.has(label) })); }
+      if (prev) Object.assign(prev, deal); else { state.deals.unshift(deal); log(`New transaction: ${deal.name}`); }
+      save(prev ? 'Transaction saved.' : 'Transaction created.'); closeModal(); if (ui.view !== 'transactions' && !prev) nav('transactions'); else render(); dealDetail(deal.id);
       break;
     }
     case 'task-form': {
-      const t = { title: d.title.trim(), property: d.property, detail: d.detail, due: d.due };
+      const t = { title: d.title.trim(), property: d.property, detail: d.detail, due: d.due, deal: d.deal || '', contact: d.contact || '' };
       if (form.dataset.id) Object.assign(state.tasks.find(x => x.id === form.dataset.id), t);
       else { state.tasks.unshift({ id: uid('t'), done: false, ...t }); log(`New action: ${t.title}`); }
       save(form.dataset.id ? 'Action updated.' : 'Next action added.'); closeModal(); render();
@@ -316,6 +370,7 @@ document.addEventListener('submit', e => {
     case 'settings-form': {
       state.settings.workspace = d.workspace.trim() || 'My workspace';
       state.settings.owner = d.owner.trim() || 'You';
+      state.settings.mode = d.mode; state.settings.gciGoal = +d.gciGoal || 0; state.settings.theme = d.theme;
       save('Settings saved.'); closeModal(); render();
       break;
     }
@@ -337,31 +392,41 @@ document.addEventListener('keydown', e => {
     } else if (e.key === 'Enter' && items[i]) { e.preventDefault(); const el = items[i]; closeModal(); ACTIONS[el.dataset.action]?.(el); }
     return;
   }
-  if (e.key === 'Escape') $('.sidebar')?.classList.remove('open');
+  if (e.key === 'Escape') { $('.sidebar')?.classList.remove('open'); if (ui.newMenu) { ui.newMenu = false; render(); } }
+  if (e.key === 'Enter' && e.target.matches?.('.deal-card')) { dealDetail(e.target.dataset.id); return; }
   if (typing || $('#dialog').open || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === '/') { e.preventDefault(); $('#global-search input')?.focus(); }
   else if (e.key === 'n') D.propertyForm();
   else if (e.key === 't') D.taskForm();
+  else if (e.key === 'c') D.contactForm();
+  else if (e.key === 'd' && state.settings.mode !== 'investor') dealForm();
 });
 
 // ---------- Drag and drop on the pipeline ----------
 document.addEventListener('dragstart', e => {
-  const card = e.target.closest?.('[data-drag]');
+  const card = e.target.closest?.('[data-drag], [data-drag-deal]');
   if (!card) return;
-  e.dataTransfer.setData('text/plain', card.dataset.drag);
+  e.dataTransfer.setData('text/plain', card.dataset.drag || card.dataset.dragDeal);
   e.dataTransfer.effectAllowed = 'move';
   card.classList.add('dragging');
 });
-document.addEventListener('dragend', e => e.target.closest?.('[data-drag]')?.classList.remove('dragging'));
+document.addEventListener('dragend', e => e.target.closest?.('[data-drag], [data-drag-deal]')?.classList.remove('dragging'));
 document.addEventListener('dragover', e => {
-  const col = e.target.closest?.('.column[data-stage]');
+  const col = e.target.closest?.('.column[data-stage], .column[data-deal-stage]');
   if (!col) return;
   e.preventDefault();
   $$('.column.drop').forEach(c => c !== col && c.classList.remove('drop'));
   col.classList.add('drop');
 });
-document.addEventListener('dragleave', e => { const col = e.target.closest?.('.column[data-stage]'); if (col && !col.contains(e.relatedTarget)) col.classList.remove('drop'); });
+document.addEventListener('dragleave', e => { const col = e.target.closest?.('.column[data-stage], .column[data-deal-stage]'); if (col && !col.contains(e.relatedTarget)) col.classList.remove('drop'); });
 document.addEventListener('drop', e => {
+  const dcol = e.target.closest?.('.column[data-deal-stage]');
+  if (dcol) {
+    e.preventDefault();
+    const d = findDeal(e.dataTransfer.getData('text/plain'));
+    if (d && d.stage !== dcol.dataset.dealStage) { d.stage = dcol.dataset.dealStage; if (d.stage === 'Closed' && !d.dates.closing) d.dates.closing = today(); log(`${d.name} moved to ${d.stage}`); save(`Moved to ${d.stage}.`); render(); }
+    return;
+  }
   const col = e.target.closest?.('.column[data-stage]');
   if (!col) return;
   e.preventDefault();
@@ -374,6 +439,8 @@ window.addEventListener('beforeunload', e => { if (ui.view === 'lab' && ui.dirty
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
+window.addEventListener('keyline:mode', () => render());
+window.addEventListener('keyline:create', e => (e.detail === 'property' ? D.propertyForm() : D.contactForm()));
 parseHash();
 render();
 maybeShowTour();

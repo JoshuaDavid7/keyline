@@ -1,0 +1,209 @@
+// Agent workspace: clients (CRM), transactions with key dates and checklists, commission tracking, calculators.
+import { commission, piti, affordability, sellerNet } from './finance.mjs';
+import { state, ui, DEAL_STAGES, CLIENT_STAGES, CONTACT_TYPES, KEY_DATES, findContact, findDeal } from './store.mjs';
+import { E, ico, money, pct, compact, initials, fmtDate, today, modal, ring } from './ui.mjs';
+import { strategyName } from './lab.mjs';
+
+// ---------- Shared helpers ----------
+export const dealPrice = d => d.price || d.listPrice || 0;
+export const dealMoney = d => commission({ price: dealPrice(d), ratePct: d.ratePct, referralPct: d.referralPct, splitPct: d.splitPct, fee: d.fee });
+export const gci = d => { const c = dealMoney(d); return c.gross - c.referral; };
+const daysFrom = iso => (iso ? Math.round((new Date(`${iso}T12:00:00`) - new Date(`${today()}T12:00:00`)) / 864e5) : null);
+const rel = n => (n == null ? '' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 0 ? `in ${n}d` : `${-n}d ago`);
+const sideTag = s => `<span class="pill side-${s.toLowerCase()}">${E(s)}</span>`;
+const stagePill = s => `<span class="pill stage-${s.toLowerCase().replace(/[^a-z]+/g, '-')}">${E(s)}</span>`;
+export const math = (expr, cls = '') => `<div class="math ${cls}">${expr}</div>`;
+
+/** Next upcoming key date (or the most overdue one) for an open transaction. */
+export function nextKeyDate(d) {
+  if (d.stage === 'Closed' || d.stage === 'Lost') return null;
+  const items = KEY_DATES.filter(([k]) => d.dates[k] && k !== 'listed' && k !== 'contract').map(([k, label]) => ({ k, label, date: d.dates[k], days: daysFrom(d.dates[k]) }));
+  const done = new Set(d.checklist.filter(c => c.done).map(c => c.label.toLowerCase()));
+  const open = items.filter(i => !(i.k === 'inspection' && done.has('inspection completed')) && !(i.k === 'appraisal' && done.has('appraisal received')));
+  return open.sort((a, b) => a.days - b.days).find(i => i.days >= -7) || null;
+}
+
+export function agentTotals() {
+  const year = today().slice(0, 4);
+  const closedYtd = state.deals.filter(d => d.stage === 'Closed' && (d.dates.closing || '').startsWith(year));
+  const pending = state.deals.filter(d => d.stage === 'Under contract');
+  const active = state.deals.filter(d => d.stage === 'Active');
+  const prospects = state.deals.filter(d => d.stage === 'Prospect');
+  const sum = arr => arr.reduce((n, d) => n + gci(d), 0);
+  const in30 = state.deals.filter(d => d.stage === 'Under contract' && d.dates.closing && daysFrom(d.dates.closing) >= 0 && daysFrom(d.dates.closing) <= 30);
+  return {
+    closedYtd, pending, active, prospects, in30,
+    closedGci: sum(closedYtd), pendingGci: sum(pending), activeGci: sum(active), prospectGci: sum(prospects),
+    volume: closedYtd.reduce((n, d) => n + dealPrice(d), 0),
+    net: closedYtd.reduce((n, d) => n + dealMoney(d).net, 0),
+    listings: active.filter(d => d.side !== 'Buyer').length,
+  };
+}
+
+export function upcomingDates(limit = 6) {
+  const rows = [];
+  for (const d of state.deals) {
+    if (d.stage === 'Closed' || d.stage === 'Lost') continue;
+    for (const [k, label] of KEY_DATES) {
+      const n = daysFrom(d.dates[k]);
+      if (n != null && n >= -3 && n <= 30 && k !== 'listed' && k !== 'contract') rows.push({ d, label, date: d.dates[k], n });
+    }
+  }
+  return rows.sort((a, b) => a.n - b.n).slice(0, limit);
+}
+
+export function staleClients(days = 14) {
+  return state.contacts.filter(c => ['Buyer', 'Seller', 'Buyer & seller', 'Investor'].includes(c.type) && ['New lead', 'Contacted', 'Nurturing', 'Active client'].includes(c.stage) && (!c.lastContact || -daysFrom(c.lastContact) >= days))
+    .sort((a, b) => (a.lastContact || '').localeCompare(b.lastContact || ''));
+}
+
+// ---------- Clients ----------
+export function clients() {
+  const f = ui.clientFilter;
+  const groups = { All: () => true, Buyers: c => /Buyer/.test(c.type), Sellers: c => /Seller/.test(c.type), Investors: c => /Investor/.test(c.type), Partners: c => ['Agent', 'Agent-investor', 'Lender', 'Contractor', 'Other'].includes(c.type) };
+  const q = f.query.toLowerCase();
+  const list = state.contacts.filter(c => groups[f.group](c) && (f.stage === 'All stages' || c.stage === f.stage) && `${c.name} ${c.email} ${c.market} ${c.note} ${c.source}`.toLowerCase().includes(q))
+    .sort((a, b) => CLIENT_STAGES.indexOf(a.stage) - CLIENT_STAGES.indexOf(b.stage) || a.name.localeCompare(b.name));
+  const stale = staleClients().length;
+  return `<div class="page-heading"><div><h1>Clients & contacts</h1><p>${state.contacts.length} people · ${state.contacts.filter(c => c.stage === 'Active client').length} active clients${stale ? ` · <b class="warn-text">${stale} due for follow-up</b>` : ''}</p></div><button class="button primary" data-action="new-contact">${ico('plus')}Add client</button></div>
+  <div class="funnel">${CLIENT_STAGES.map(s => { const n = state.contacts.filter(c => c.stage === s).length; return `<button class="funnel-step ${f.stage === s ? 'on' : ''}" data-action="client-stage" data-value="${s}"><span>${s}</span><b>${n}</b></button>`; }).join('')}</div>
+  <div class="toolbar"><div class="filters">${Object.keys(groups).map(g => `<button class="filter ${f.group === g ? 'active' : ''}" data-action="client-group" data-value="${g}">${g}</button>`).join('')}</div>
+  <label class="inline-search">${ico('search')}<input id="client-search" placeholder="Search name, email, market…" value="${E(f.query)}" aria-label="Search clients"></label>
+  ${f.stage !== 'All stages' ? `<button class="text-button" data-action="client-stage" data-value="All stages">Clear stage filter</button>` : ''}<span class="result-count">${list.length} shown</span></div>
+  <div class="table-wrap"><table class="data-table crm"><thead><tr><th>Name</th><th>Type</th><th>Stage</th><th class="num">Budget</th><th>Market</th><th>Source</th><th class="num">Last contact</th><th class="num">Deals</th><th></th></tr></thead><tbody>
+  ${list.map(c => { const n = c.lastContact ? -daysFrom(c.lastContact) : null; const deals = state.deals.filter(d => d.client === c.id).length + state.properties.filter(p => p.contact === c.id).length; const due = staleClients().includes(c);
+    return `<tr class="row-link" data-action="edit-contact" data-id="${c.id}"><td><div class="who"><span class="avatar sm">${E(initials(c.name))}</span><div><b>${E(c.name)}</b><small>${E(c.email || c.phone || '—')}</small></div></div></td><td>${E(c.type)}</td><td>${stagePill(c.stage)}</td><td class="num">${c.preapproved ? `${compact(c.preapproved)}<small>pre-approved</small>` : c.budget ? compact(c.budget) : '—'}</td><td>${E(c.market || '—')}</td><td>${E(c.source || '—')}</td><td class="num ${due ? 'warn-text' : ''}">${n == null ? 'Never' : rel(-n)}</td><td class="num">${deals || '—'}</td><td class="row-actions"><button class="button small ghost" data-action="log-contact" data-id="${c.id}" title="Mark contacted today">${ico('check')}Contacted</button></td></tr>`; }).join('') || `<tr><td colspan="9" class="empty-cell">No people match these filters.</td></tr>`}
+  </tbody></table></div>`;
+}
+
+// ---------- Transactions ----------
+export function transactions() {
+  const t = agentTotals();
+  const goal = state.settings.gciGoal || 0;
+  const visible = DEAL_STAGES.filter(s => s !== 'Lost');
+  const lost = state.deals.filter(d => d.stage === 'Lost').length;
+  return `<div class="page-heading"><div><h1>Transactions</h1><p>Every listing and buyer deal from first conversation to closing, with dates, checklist and commission.</p></div><button class="button primary" data-action="new-deal">${ico('plus')}New transaction</button></div>
+  <div class="kpis">${kpi('Closed GCI · ' + today().slice(0, 4), money(t.closedGci), `${t.closedYtd.length} closings · ${compact(t.volume)} volume`, goal ? Math.min(100, t.closedGci / goal * 100) : null, goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} goal` : '')}
+  ${kpi('Pending GCI', money(t.pendingGci), `${t.pending.length} under contract`)}${kpi('Active pipeline GCI', money(t.activeGci + t.prospectGci), `${t.active.length} active · ${t.prospects.length} prospects`)}${kpi('Closing in 30 days', String(t.in30.length), t.in30.length ? t.in30.map(d => E(d.name)).join(', ') : 'None scheduled')}</div>
+  <div class="board">${visible.map(s => { let ds = state.deals.filter(d => d.stage === s); const all = ds.length;
+    if (s === 'Closed') ds = [...ds].sort((a, b) => (b.dates.closing || '').localeCompare(a.dates.closing || '')).slice(0, ui.showAllClosed ? Infinity : 5);
+    return `<section class="column" data-deal-stage="${s}"><div class="column-head">${s}<span>${all}</span></div><div class="column-total">${money(state.deals.filter(d => d.stage === s).reduce((n, d) => n + gci(d), 0))} GCI</div>${ds.map(dealCard).join('') || '<p class="column-empty">Drop a transaction here</p>'}${all > ds.length ? `<button class="text-button" data-action="show-closed">Show ${all - ds.length} more</button>` : s === 'Closed' && ui.showAllClosed && all > 5 ? `<button class="text-button" data-action="show-closed">Show fewer</button>` : ''}</section>`; }).join('')}</div>
+  ${lost ? `<p class="micro muted" style="margin-top:10px">${lost} lost ${lost === 1 ? 'transaction is' : 'transactions are'} hidden from the board.</p>` : ''}
+  <p class="footnote">GCI (gross commission income) = price × commission rate − referral fee. Net to you = GCI × your split − transaction fee. Listings without an accepted price use the list price.</p>`;
+}
+
+function kpi(label, value, sub, progress = null, progressLabel = '') {
+  return `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div>${progress != null ? `<div class="meter" role="meter" aria-valuenow="${Math.round(progress)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><div class="kpi-sub">${progressLabel}</div>` : ''}</div>`;
+}
+
+function dealCard(d) {
+  const c = findContact(d.client), next = nextKeyDate(d), done = d.checklist.filter(x => x.done).length;
+  return `<article class="deal-card" draggable="true" data-drag-deal="${d.id}" data-action="open-deal" data-id="${d.id}" tabindex="0"><div class="deal-card-top">${sideTag(d.side)}<span class="mono">${money(gci(d))}</span></div><h3>${E(d.name)}</h3><p>${E(d.address)}</p>
+  <div class="deal-card-price"><span>${d.price ? 'Price' : 'List price'}</span><b class="mono">${money(dealPrice(d))}</b></div>
+  ${next ? `<div class="keydate ${next.days < 0 ? 'overdue' : next.days <= 3 ? 'soon' : ''}">${ico('calendar')}${E(next.label)} · ${rel(next.days)}</div>` : ''}
+  ${d.checklist.length ? `<div class="progress" title="${done} of ${d.checklist.length} checklist items"><span style="width:${done / d.checklist.length * 100}%"></span></div><small class="micro muted">${done}/${d.checklist.length} checklist</small>` : ''}
+  ${c ? `<div class="deal-card-client"><span class="avatar xs">${E(initials(c.name))}</span>${E(c.name)}</div>` : ''}</article>`;
+}
+
+export function dealDetail(id) {
+  const d = findDeal(id), c = findContact(d.client), m = dealMoney(d);
+  const done = d.checklist.filter(x => x.done).length;
+  modal(d.name, `<div class="deal-detail">
+  <div class="dd-head">${sideTag(d.side)}<span class="muted small">${E(d.address)}</span><select class="select" id="deal-stage-select" data-id="${d.id}" aria-label="Transaction stage">${DEAL_STAGES.map(s => `<option ${s === d.stage ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+  <div class="dd-grid"><section><h3>Key dates</h3><ol class="timeline">${KEY_DATES.map(([k, label]) => { const n = daysFrom(d.dates[k]); const state_ = !d.dates[k] ? 'unset' : n < 0 ? 'past' : n <= 3 ? 'soon' : 'future';
+      return `<li class="${state_}"><span class="dot"></span><div><b>${label}</b><small>${d.dates[k] ? `${fmtDate(d.dates[k])} · ${rel(n)}` : 'Not set'}</small></div></li>`; }).join('')}</ol></section>
+  <section><h3>Checklist <span class="muted small">${done}/${d.checklist.length}</span></h3><div class="progress"><span style="width:${d.checklist.length ? done / d.checklist.length * 100 : 0}%"></span></div><ul class="checklist">${d.checklist.map(x => `<li><label><input type="checkbox" data-deal-check="${d.id}" data-item="${x.id}" ${x.done ? 'checked' : ''}> <span>${E(x.label)}</span></label></li>`).join('')}</ul></section>
+  <section><h3>Commission</h3><div class="ledger">${row('Price', money(dealPrice(d)))}${row(`Gross commission (${d.ratePct}%)`, money(m.gross))}${d.referralPct ? row(`Referral fee (${d.referralPct}%)`, money(-m.referral)) : ''}${row('GCI', money(m.gross - m.referral), true)}${row(`Brokerage share (${100 - d.splitPct}%)`, money(-m.brokerage))}${d.fee ? row('Transaction fee', money(-d.fee)) : ''}${row('Net to you', money(m.net), true)}</div>
+  ${math(`${money(dealPrice(d))} × ${d.ratePct}%${d.referralPct ? ` × (1 − ${d.referralPct}%)` : ''} × ${d.splitPct}%${d.fee ? ` − ${money(d.fee)}` : ''} = ${money(m.net)}`)}
+  ${c ? `<h3 style="margin-top:18px">Client</h3><button class="client-chip" data-action="edit-contact" data-id="${c.id}"><span class="avatar sm">${E(initials(c.name))}</span><span><b>${E(c.name)}</b><small>${E(c.email || c.phone || c.type)}</small></span></button>` : ''}
+  ${d.note ? `<h3 style="margin-top:18px">Notes</h3><p class="small">${E(d.note)}</p>` : ''}</section></div>
+  <div class="dialog-actions"><button class="button danger-text" data-action="delete-deal" data-id="${d.id}">${ico('trash')}Delete</button><span style="flex:1"></span><button class="button" data-action="new-task-deal" data-id="${d.id}">${ico('plus')}Next action</button><button class="button primary" data-action="edit-deal" data-id="${d.id}">${ico('edit')}Edit details</button></div></div>`, true);
+}
+const row = (k, v, total = false) => `<div class="ledger-row ${total ? 'total' : ''}"><span>${k}</span><b>${v}</b></div>`;
+
+export function dealForm(id) {
+  const d = findDeal(id) || { name: '', side: 'Buyer', client: '', address: '', price: 0, listPrice: 0, ratePct: 2.5, referralPct: 0, splitPct: 70, fee: 0, stage: 'Prospect', source: '', note: '', dates: {} };
+  const o = (v, cur, l = v) => `<option value="${E(v)}" ${v === cur ? 'selected' : ''}>${E(l)}</option>`;
+  modal(id ? 'Edit transaction' : 'New transaction', `<form id="deal-form" data-id="${id || ''}"><div class="dialog-form">
+  <label class="full">Name<input class="field" name="name" required maxlength="120" value="${E(d.name)}" placeholder="e.g. Chen purchase"></label>
+  <label>Side<select class="select" name="side">${['Buyer', 'Seller', 'Dual'].map(s => o(s, d.side, s === 'Dual' ? 'Dual (both sides)' : `${s} side`)).join('')}</select></label>
+  <label>Stage<select class="select" name="stage">${DEAL_STAGES.map(s => o(s, d.stage)).join('')}</select></label>
+  <label>Client<select class="select" name="client"><option value="">No client linked</option>${state.contacts.map(c => o(c.id, d.client, c.name)).join('')}</select></label>
+  <label>Lead source<input class="field" name="source" maxlength="60" value="${E(d.source)}" placeholder="Referral, website, open house…"></label>
+  <label class="full">Property address<input class="field" name="address" maxlength="160" value="${E(d.address)}"></label>
+  <label>List price ($)<input class="field" type="number" min="0" step="any" name="listPrice" value="${d.listPrice || ''}"></label>
+  <label>Contract / sale price ($)<input class="field" type="number" min="0" step="any" name="price" value="${d.price || ''}"></label>
+  <label>Commission rate (%)<input class="field" type="number" min="0" max="20" step="any" name="ratePct" value="${d.ratePct}" required></label>
+  <label>Referral fee (% of gross)<input class="field" type="number" min="0" max="100" step="any" name="referralPct" value="${d.referralPct}"></label>
+  <label>Your split (%)<input class="field" type="number" min="0" max="100" step="any" name="splitPct" value="${d.splitPct}" required></label>
+  <label>Transaction fee ($)<input class="field" type="number" min="0" step="any" name="fee" value="${d.fee}"></label>
+  <fieldset class="full date-grid"><legend>Key dates</legend>${KEY_DATES.map(([k, l]) => `<label>${l}<input class="field" type="date" name="date-${k}" value="${E(d.dates?.[k] || '')}"></label>`).join('')}</fieldset>
+  <label class="full">Notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(d.note)}</textarea></label></div>
+  <div class="dialog-actions"><span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">${id ? 'Save transaction' : 'Create transaction'}</button></div></form>`, true);
+}
+
+// ---------- Calculators ----------
+const CALC_FIELDS = {
+  payment: [['price', 'Home price', '$'], ['downPct', 'Down payment', '%'], ['rate', 'Interest rate', '%'], ['years', 'Loan term', 'yr'], ['taxRate', 'Property tax', '%/yr'], ['insurance', 'Home insurance', '$/yr'], ['hoa', 'HOA dues', '$/mo'], ['pmiRate', 'PMI rate', '%/yr'], ['closingPct', 'Buyer closing costs', '%']],
+  afford: [['income', 'Gross household income', '$/yr'], ['debts', 'Monthly debt payments', '$/mo'], ['cash', 'Cash for down payment', '$'], ['rate', 'Interest rate', '%'], ['years', 'Loan term', 'yr'], ['taxRate', 'Property tax', '%/yr'], ['insurance', 'Home insurance', '$/yr'], ['hoa', 'HOA dues', '$/mo'], ['pmiRate', 'PMI rate', '%/yr'], ['frontDti', 'Housing ratio limit', '%'], ['backDti', 'Total debt ratio limit', '%']],
+  net: [['price', 'Sale price', '$'], ['commissionPct', 'Total commission', '%'], ['closingPct', 'Seller closing costs', '%'], ['payoff', 'Mortgage payoff', '$'], ['concessions', 'Seller concessions', '$'], ['repairs', 'Repairs / credits', '$'], ['other', 'Other fees', '$']],
+  commission: [['price', 'Sale price', '$'], ['ratePct', 'Commission rate', '%'], ['referralPct', 'Referral fee', '% of gross'], ['splitPct', 'Your split', '%'], ['fee', 'Transaction fee', '$']],
+};
+export const CALC_DEFAULTS = {
+  payment: { price: 425000, downPct: 10, rate: 6.6, years: 30, taxRate: 1.15, insurance: 1600, hoa: 0, pmiRate: 0.55, closingPct: 3 },
+  afford: { income: 135000, debts: 650, cash: 55000, rate: 6.6, years: 30, taxRate: 1.15, insurance: 1600, hoa: 0, pmiRate: 0.55, frontDti: 28, backDti: 36, closingPct: 0 },
+  net: { price: 615000, commissionPct: 5.5, closingPct: 1.25, payoff: 288000, concessions: 5000, repairs: 2500, other: 600 },
+  commission: { price: 489000, ratePct: 2.5, referralPct: 0, splitPct: 70, fee: 395 },
+};
+const CALCS = [['payment', 'Monthly payment'], ['afford', 'Affordability'], ['net', 'Seller net sheet'], ['commission', 'Commission']];
+
+export function calculators() {
+  const k = ui.calcTab;
+  return `<div class="page-heading"><div><h1>Calculators</h1><p>Answer client questions in seconds. Every result shows the formula behind it.</p></div></div>
+  <div class="tabs" role="tablist">${CALCS.map(([id, l]) => `<button role="tab" class="tab ${k === id ? 'active' : ''}" aria-selected="${k === id}" data-action="calc-tab" data-value="${id}">${l}</button>`).join('')}</div>
+  <div class="calc-layout"><form class="card calc-inputs" id="calc-form" novalidate><div class="inputs">${CALC_FIELDS[k].map(([f, l, u]) => `<label class="field-label">${l}<span class="input-wrap"><input type="number" step="any" min="0" data-calc="${f}" id="calc-${k}-${f}" value="${ui.calc[k][f]}" inputmode="decimal"><span>${u}</span></span></label>`).join('')}</div><button type="button" class="text-button" data-action="calc-reset">Reset to example values</button></form><div id="calc-results">${calcResults()}</div></div>`;
+}
+
+export function calcResults() {
+  const k = ui.calcTab, v = ui.calc[k];
+  if (k === 'payment') {
+    const p = piti(v);
+    const parts = [['Principal & interest', p.pi], ['Property tax', p.taxes], ['Insurance', p.insurance], ['HOA', p.hoa], ['PMI', p.pmi]].filter(x => x[1] > 0);
+    return `<div class="result-hero"><small>Estimated monthly payment</small><div class="big mono">${money(p.total)}</div>${math(`P&amp;I = L·r / (1 − (1 + r)<sup>−n</sup>), L = ${money(p.loan)}, r = ${v.rate}%/12, n = ${v.years * 12}`)}</div>
+    <div class="card"><div class="stack-bar">${parts.map(([n, x], i) => `<span class="seg s${i}" style="width:${x / p.total * 100}%" title="${n}: ${money(x)}"></span>`).join('')}</div><div class="legend-list">${parts.map(([n, x], i) => `<div><i class="seg s${i}"></i><span>${n}</span><b class="mono">${money(x)}</b><small class="mono">${pct(x / p.total * 100, 0)}</small></div>`).join('')}</div>
+    <div class="ledger" style="margin-top:14px">${row('Loan amount', money(p.loan))}${row('Down payment', money(p.down))}${row(`Closing costs (${v.closingPct}%)`, money(p.closing))}${row('Cash to close', money(p.cashToClose), true)}</div>${p.pmi ? `<p class="footnote">PMI applies because the down payment is under 20%. It usually drops off once the loan reaches 78–80% of the original value.</p>` : ''}</div>`;
+  }
+  if (k === 'afford') {
+    const a = affordability(v);
+    return `<div class="result-hero"><small>Maximum home price</small><div class="big mono">${money(a.price)}</div>${math(`max housing = min(${v.frontDti}% × ${money(v.income / 12)}, ${v.backDti}% × ${money(v.income / 12)} − ${money(v.debts)}) = ${money(a.maxHousing)}/mo`)}</div>
+    <div class="card"><div class="ratio-row">${ratio('Housing ratio', a.frontRatio, v.frontDti)}${ratio('Total debt ratio', a.backRatio, v.backDti)}</div>
+    <div class="ledger" style="margin-top:14px">${row('Monthly payment at max price', money(a.payment.total))}${row('Loan amount', money(a.payment.loan))}${row('Down payment', `${money(a.payment.down)} (${pct(a.payment.down / Math.max(1, a.price) * 100)})`)}${row('Limiting rule', a.binding === 'front' ? 'Housing ratio' : 'Total debt ratio', true)}</div>
+    <p class="footnote">Guideline estimate using common 28% / 36% debt-to-income limits. Lenders' actual limits vary by loan program and credit profile. This is not a loan approval.</p></div>`;
+  }
+  if (k === 'net') {
+    const s = sellerNet(v);
+    return `<div class="result-hero"><small>Estimated net proceeds to seller</small><div class="big mono ${s.net < 0 ? 'negative' : ''}">${money(s.net)}</div>${math(`${money(v.price)} − ${money(s.costs)} costs − ${money(v.payoff)} payoff = ${money(s.net)} (${pct(s.netPct)} of price)`)}</div>
+    <div class="card"><div class="ledger">${row('Sale price', money(v.price))}${row(`Commission (${v.commissionPct}%)`, money(-s.commission))}${row(`Closing costs (${v.closingPct}%)`, money(-s.closing))}${v.concessions ? row('Seller concessions', money(-v.concessions)) : ''}${v.repairs ? row('Repairs / credits', money(-v.repairs)) : ''}${v.other ? row('Other fees', money(-v.other)) : ''}${row('Mortgage payoff', money(-v.payoff))}${row('Net to seller', money(s.net), true)}</div>
+    <p class="footnote">Closing costs typically include title insurance, escrow, transfer taxes and recording fees and vary by state. Use the title company's estimate when available.</p></div>`;
+  }
+  const c = commission(v);
+  return `<div class="result-hero"><small>Net to you</small><div class="big mono">${money(c.net)}</div>${math(`${money(v.price)} × ${v.ratePct}%${v.referralPct ? ` × (1 − ${v.referralPct}%)` : ''} × ${v.splitPct}% − ${money(v.fee)} = ${money(c.net)}`)}</div>
+  <div class="card"><div class="ledger">${row('Gross commission', money(c.gross))}${v.referralPct ? row('Referral fee', money(-c.referral)) : ''}${row('GCI', money(c.gross - c.referral), true)}${row(`Brokerage (${100 - v.splitPct}%)`, money(-c.brokerage))}${v.fee ? row('Transaction fee', money(-v.fee)) : ''}${row('Net to you', money(c.net), true)}</div></div>`;
+}
+const ratio = (label, value, limit) => `<div class="ratio"><small>${label}</small><b class="mono">${pct(value)}</b><div class="meter"><span style="width:${Math.min(100, (value || 0) / limit * 100)}%"></span></div><small class="mono">limit ${limit}%</small></div>`;
+
+// ---------- Agent dashboard blocks ----------
+export function agentOverview() {
+  const t = agentTotals(), goal = state.settings.gciGoal || 0, dates = upcomingDates(), stale = staleClients().slice(0, 5);
+  return `<div class="kpis">${kpi('Closed GCI · ' + today().slice(0, 4), money(t.closedGci), `${t.closedYtd.length} closings · net ${compact(t.net)}`, goal ? Math.min(100, t.closedGci / goal * 100) : null, goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} annual goal` : '')}${kpi('Pending GCI', money(t.pendingGci), `${t.pending.length} under contract`)}${kpi('Active listings', String(t.listings), `${t.active.length - t.listings} active buyers`)}${kpi('Clients to follow up', String(staleClients().length), 'No contact in 14+ days')}</div>
+  <div class="split"><section class="card"><div class="section-heading"><h2>Upcoming deadlines</h2><button class="text-button" data-action="nav" data-view="transactions">Transactions</button></div>${dates.length ? `<table class="data-table compact-table"><tbody>${dates.map(r => `<tr class="row-link" data-action="open-deal" data-id="${r.d.id}"><td><b>${E(r.label)}</b><small>${E(r.d.name)}</small></td><td class="num ${r.n < 0 ? 'negative' : r.n <= 3 ? 'warn-text' : ''}">${fmtDate(r.date)}<small>${rel(r.n)}</small></td></tr>`).join('')}</tbody></table>` : '<p class="empty-cell">No deadlines in the next 30 days.</p>'}</section>
+  <section class="card"><div class="section-heading"><h2>Follow up</h2><button class="text-button" data-action="nav" data-view="contacts">Clients</button></div>${stale.length ? `<table class="data-table compact-table"><tbody>${stale.map(c => `<tr><td><div class="who"><span class="avatar sm">${E(initials(c.name))}</span><div><b>${E(c.name)}</b><small>${E(c.stage)} · ${E(c.type)}</small></div></div></td><td class="num warn-text">${c.lastContact ? rel(daysFrom(c.lastContact)) : 'Never'}</td><td class="row-actions"><button class="button small ghost" data-action="log-contact" data-id="${c.id}">${ico('check')}Contacted</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty-cell">Everyone is up to date.</p>'}</section></div>`;
+}
+
+export function buyerMatches(c) {
+  return state.properties.filter(p => p.stage !== 'Closed').map(p => {
+    const checks = [['Market', !!c.market && p.city.toLowerCase().includes(c.market.toLowerCase())], ['Budget', p.assumptions.price <= (c.preapproved || c.budget || Infinity)], ['Bedrooms', !c.minBeds || p.beds >= c.minBeds]];
+    return { p, checks, score: checks.filter(x => x[1]).length / checks.length };
+  }).sort((a, b) => b.score - a.score);
+}
+export { CONTACT_TYPES, CLIENT_STAGES, strategyName };

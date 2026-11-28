@@ -6,6 +6,16 @@ const KEY = 'keyline:v2';
 const LEGACY_KEY = 'keyline:v1';
 export const STAGES = ['New lead', 'Analyzing', 'Offer', 'Due diligence', 'Closed'];
 export const STRATEGIES = ['Rental', 'BRRRR', 'Flip'];
+export const DEAL_STAGES = ['Prospect', 'Active', 'Under contract', 'Closed', 'Lost'];
+export const CLIENT_STAGES = ['New lead', 'Contacted', 'Nurturing', 'Active client', 'Past client'];
+export const CONTACT_TYPES = ['Buyer', 'Seller', 'Buyer & seller', 'Investor', 'Agent', 'Agent-investor', 'Lender', 'Contractor', 'Other'];
+export const KEY_DATES = [['listed', 'Listed'], ['contract', 'Under contract'], ['inspection', 'Inspection deadline'], ['appraisal', 'Appraisal deadline'], ['financing', 'Financing deadline'], ['closing', 'Closing']];
+export const CHECKLISTS = {
+  Buyer: ['Pre-approval letter on file', 'Buyer representation agreement signed', 'Offer submitted', 'Earnest money deposited', 'Inspection completed', 'Appraisal received', 'Loan clear to close', 'Final walkthrough', 'Closing documents signed'],
+  Seller: ['Listing agreement signed', 'Market analysis and price set', 'Photos and marketing ready', 'Listed on MLS', 'Offer accepted', 'Inspection response sent', 'Appraisal received', 'Buyer clear to close', 'Closing documents signed'],
+};
+CHECKLISTS.Dual = [...new Set([...CHECKLISTS.Seller, ...CHECKLISTS.Buyer])];
+const ROLE_TYPES = { Investor: 'Investor', Agent: 'Agent', 'Agent-investor': 'Agent-investor', Lender: 'Lender', Contractor: 'Contractor', Seller: 'Seller', Other: 'Other' };
 
 /** Normalise any v1 or v2 workspace object into the current v2 shape. Throws on invalid input. */
 export function migrate(raw) {
@@ -28,13 +38,28 @@ export function migrate(raw) {
   const contacts = raw.contacts.filter(c => c && c.id).map(c => ({
     id: str(c.id, 80), name: str(c.name, 100) || 'Unnamed', role: str(c.role, 40) || 'Investor', email: str(c.email, 200), phone: str(c.phone, 40),
     market: str(c.market, 80), budget: num(c.budget), strategy: STRATEGIES.includes(c.strategy) ? c.strategy : 'Rental', minCoc: num(c.minCoc), note: str(c.note),
+    type: CONTACT_TYPES.includes(c.type) ? c.type : ROLE_TYPES[c.role] || 'Investor',
+    stage: CLIENT_STAGES.includes(c.stage) ? c.stage : 'Active client', source: str(c.source, 60), preapproved: num(c.preapproved),
+    timeline: str(c.timeline, 40), minBeds: num(c.minBeds), lastContact: /^\d{4}-\d{2}-\d{2}$/.test(c.lastContact) ? c.lastContact : '',
+  }));
+  const deals = (Array.isArray(raw.deals) ? raw.deals : []).filter(d => d && d.id).map(d => ({
+    id: str(d.id, 80), name: str(d.name, 120) || 'Untitled transaction', side: ['Buyer', 'Seller', 'Dual'].includes(d.side) ? d.side : 'Buyer',
+    client: str(d.client, 80), property: str(d.property, 80), address: str(d.address, 160), price: num(d.price), listPrice: num(d.listPrice),
+    ratePct: num(d.ratePct, 2.5), referralPct: num(d.referralPct), splitPct: num(d.splitPct, 70), fee: num(d.fee),
+    stage: DEAL_STAGES.includes(d.stage) ? d.stage : 'Prospect', source: str(d.source, 60), note: str(d.note), created: str(d.created, 40),
+    dates: Object.fromEntries(KEY_DATES.map(([k]) => [k, /^\d{4}-\d{2}-\d{2}$/.test(d.dates?.[k]) ? d.dates[k] : ''])),
+    checklist: Array.isArray(d.checklist) ? d.checklist.map(x => ({ id: str(x.id, 80), label: str(x.label, 160), done: !!x.done })) : [],
   }));
   const tasks = (Array.isArray(raw.tasks) ? raw.tasks : []).filter(t => t && t.id).map(t => ({
-    id: str(t.id, 80), property: str(t.property, 80), title: str(t.title, 150), detail: str(t.detail, 1000), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due) ? t.due : '', done: !!t.done,
+    id: str(t.id, 80), property: str(t.property, 80), deal: str(t.deal, 80), contact: str(t.contact, 80), title: str(t.title, 150), detail: str(t.detail, 1000), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due) ? t.due : '', done: !!t.done,
   }));
   const activity = (Array.isArray(raw.activity) ? raw.activity : []).slice(0, 60).map(a => ({ message: str(a.message, 300), at: str(a.at, 40) }));
-  const settings = { workspace: str(raw.settings?.workspace, 60) || 'My workspace', owner: str(raw.settings?.owner, 60) || 'You' };
-  return { version: 2, settings, properties, contacts, tasks, activity };
+  const settings = {
+    workspace: str(raw.settings?.workspace, 60) || 'My workspace', owner: str(raw.settings?.owner, 60) || 'You',
+    mode: ['agent', 'investor', 'both'].includes(raw.settings?.mode) ? raw.settings.mode : 'both',
+    gciGoal: num(raw.settings?.gciGoal, 150000), theme: ['system', 'light', 'dark'].includes(raw.settings?.theme) ? raw.settings.theme : 'system',
+  };
+  return { version: 3, settings, properties, contacts, tasks, activity, deals };
 }
 
 function load() {
@@ -44,7 +69,7 @@ function load() {
     const v1 = localStorage.getItem(LEGACY_KEY);
     if (v1) return { state: migrate(JSON.parse(v1)), sample: false };
   } catch { /* fall through to sample data */ }
-  return { state: makeSeed(), sample: true };
+  return { state: migrate(makeSeed()), sample: true };
 }
 
 const loaded = load();
@@ -73,10 +98,10 @@ export function log(message) {
 }
 
 export function replaceState(next) { state = next; persist(); }
-export function resetToSample() { state = makeSeed(); persist(); }
+export function resetToSample() { const mode = state.settings?.mode; state = migrate(makeSeed()); if (mode) state.settings.mode = mode; persist(); }
 export function startEmpty() {
-  const s = makeSeed();
-  state = { ...s, properties: [], contacts: [], tasks: [], activity: [{ message: 'Empty workspace created', at: new Date().toISOString() }] };
+  const s = migrate(makeSeed());
+  state = { ...s, settings: { ...s.settings, mode: state.settings?.mode || 'both' }, properties: [], contacts: [], tasks: [], deals: [], activity: [{ message: 'Empty workspace created', at: new Date().toISOString() }] };
   persist();
 }
 
@@ -93,3 +118,4 @@ export function undo() {
 export const uid = prefix => `${prefix}${crypto.randomUUID().slice(0, 13)}`;
 export const findProperty = id => state.properties.find(p => p.id === id);
 export const findContact = id => state.contacts.find(c => c.id === id);
+export const findDeal = id => state.deals.find(d => d.id === id);

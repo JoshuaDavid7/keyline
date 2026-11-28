@@ -1,6 +1,6 @@
 # Keyline
 
-A real estate investment workspace for agents and investors: underwrite deals, run the pipeline and track the portfolio. Working name; no trademark clearance has been performed.
+A professional workspace for real estate agents and investors: clients, transactions and commission for agents; underwriting, acquisitions and portfolio tracking for investors. Working name; no trademark clearance has been performed.
 
 ## Run locally
 
@@ -14,6 +14,17 @@ node --test tests/finance.test.mjs
 Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No package installation is needed.
 
 ## What works
+
+**For agents (buyers and sellers)**
+- Clients & contacts CRM: buyers, sellers, investors and partners; lead stages (New lead → Past client), source, pre-approval, timeline, bedroom needs; follow-up flags after 14 days without contact; one-click "Contacted".
+- Transactions board (Prospect → Active → Under contract → Closed) with drag and drop, key dates (listing, contract, inspection, appraisal, financing, closing), buyer/seller closing checklists and a commission breakdown (GCI, referral, split, fees, net).
+- GCI dashboard: closed GCI for the year against an annual goal, pending GCI, pipeline GCI, closings in the next 30 days, upcoming deadlines.
+- Calculators: monthly payment (PITI + PMI), affordability (28/36 debt-to-income), seller net sheet, commission. Every result shows its formula.
+- Buyer matching: properties scored against a buyer's market, budget and bedrooms.
+
+**Role-aware workspace**
+- The first-run tour asks "Agent, investor or both?" and arranges navigation and the dashboard around the answer (changeable in Settings).
+- Light and dark themes (follows the system or set manually).
 
 **Underwriting (Deal lab)**
 - Three strategies on one property record: Buy & hold, BRRRR and Fix & flip.
@@ -50,7 +61,9 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 | `dist/store.mjs` | State, localStorage persistence, migration, backup validation, undo |
 | `dist/seed.mjs` | Fictional sample workspace |
 | `dist/ui.mjs` | Formatting, icons, toasts, dialogs, SVG charts |
-| `dist/lab.mjs` | Deal lab |
+| `dist/lab.mjs` | Deal analysis |
+| `dist/agent.mjs` | Clients, transactions, GCI, agent calculators |
+| `dist/tour.mjs` | First-run tour and role selection |
 | `dist/views.mjs` | Overview, opportunities, pipeline, tasks, compare, portfolio, people, research |
 | `dist/dialogs.mjs` | Forms, printable brief, command palette, exports |
 | `dist/app.mjs` | Shell, routing and event handling |

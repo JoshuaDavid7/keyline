@@ -224,3 +224,58 @@ export function amortization(principal, ratePct, years) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Agent tools: buyer payment, affordability, seller net sheet, commission.
+// ---------------------------------------------------------------------------
+
+/**
+ * Monthly housing payment (PITI + HOA + PMI) for a buyer.
+ * b: { price, downPct, rate, years, taxRate (% of price per year), insurance ($/yr), hoa ($/mo), pmiRate (% of loan per year, applied when down < 20%), closingPct }
+ */
+export function piti(b) {
+  const loan = b.price * (1 - b.downPct / 100);
+  const pi = payment(loan, b.rate, b.years);
+  const taxes = b.price * b.taxRate / 100 / 12;
+  const insurance = b.insurance / 12;
+  const pmi = b.downPct < 20 ? loan * b.pmiRate / 100 / 12 : 0;
+  const total = pi + taxes + insurance + (b.hoa || 0) + pmi;
+  const down = b.price * b.downPct / 100;
+  const closing = b.price * (b.closingPct || 0) / 100;
+  return { loan, pi, taxes, insurance, hoa: b.hoa || 0, pmi, total, down, closing, cashToClose: down + closing };
+}
+
+/**
+ * Maximum purchase price a buyer can afford under front-end and back-end debt-to-income limits.
+ * f: { income ($/yr), debts ($/mo), cash (down payment $), rate, years, taxRate, insurance, hoa, pmiRate, frontDti, backDti }
+ */
+export function affordability(f) {
+  const monthlyIncome = f.income / 12;
+  const maxHousing = Math.max(0, Math.min(monthlyIncome * f.frontDti / 100, monthlyIncome * f.backDti / 100 - f.debts));
+  const costAt = price => piti({ ...f, price, downPct: price > 0 ? Math.min(100, f.cash / price * 100) : 100 }).total;
+  let lo = 0, hi = Math.max(1, f.cash) + maxHousing * 12 * 60;
+  for (let i = 0; i < 90; i++) { const mid = (lo + hi) / 2; if (costAt(mid) <= maxHousing) lo = mid; else hi = mid; }
+  const price = Math.floor(lo / 1000) * 1000;
+  const at = piti({ ...f, price, downPct: price > 0 ? Math.min(100, f.cash / price * 100) : 100 });
+  return { maxHousing, price, payment: at, binding: monthlyIncome * f.frontDti / 100 <= monthlyIncome * f.backDti / 100 - f.debts ? 'front' : 'back', frontRatio: monthlyIncome > 0 ? at.total / monthlyIncome * 100 : null, backRatio: monthlyIncome > 0 ? (at.total + f.debts) / monthlyIncome * 100 : null };
+}
+
+/** Seller net sheet. s: { price, commissionPct, closingPct, payoff, concessions, repairs, other } */
+export function sellerNet(s) {
+  const commission = s.price * s.commissionPct / 100;
+  const closing = s.price * s.closingPct / 100;
+  const costs = commission + closing + (s.concessions || 0) + (s.repairs || 0) + (s.other || 0);
+  const net = s.price - costs - (s.payoff || 0);
+  return { commission, closing, costs, net, netPct: s.price > 0 ? net / s.price * 100 : null };
+}
+
+/** Agent commission on one side. c: { price, ratePct, referralPct, splitPct (agent share after referral), fee (flat $) } */
+export function commission(c) {
+  const gross = c.price * c.ratePct / 100;
+  const referral = gross * (c.referralPct || 0) / 100;
+  const afterReferral = gross - referral;
+  const agent = afterReferral * c.splitPct / 100;
+  const brokerage = afterReferral - agent;
+  const net = agent - (c.fee || 0);
+  return { gross, referral, brokerage, agent, net };
+}

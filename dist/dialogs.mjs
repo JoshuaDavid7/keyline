@@ -1,10 +1,11 @@
 // Dialogs, printable brief, command palette and exports.
 import { analyze, scenario, project, brrrr, flip, withDefaults, compValue } from './finance.mjs';
-import { state, ui, STAGES, findProperty, findContact } from './store.mjs';
+import { state, ui, STAGES, findProperty, findContact, CONTACT_TYPES, CLIENT_STAGES } from './store.mjs';
 import { competitors } from './data.mjs';
 import { E, ico, money, pct, count, modal, download, fmtDate, today, EMBEDDED } from './ui.mjs';
 import { photoSrc, strategyName, FIELDS } from './lab.mjs';
 import { headline } from './views.mjs';
+import { buyerMatches } from './agent.mjs';
 
 const actions = (submit, extra = '') => `<div class="dialog-actions">${extra}<span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">${submit}</button></div>`;
 const opt = (v, cur, label = v) => `<option value="${E(v)}" ${v === cur ? 'selected' : ''}>${E(label)}</option>`;
@@ -28,23 +29,38 @@ export function propertyForm(pid) {
 }
 
 export function contactForm(cid) {
-  const c = findContact(cid) || { name: '', role: 'Investor', email: '', phone: '', market: '', budget: 300000, strategy: 'Rental', minCoc: 6, note: '' };
-  modal(cid ? 'Edit person' : 'Add a person', `<form id="contact-form" data-id="${cid || ''}"><div class="dialog-form">
-  <label>Name<input class="field" name="name" value="${E(c.name)}" maxlength="100" required></label>
-  <label>Role<select class="select" name="role">${['Investor', 'Agent', 'Agent-investor', 'Lender', 'Contractor', 'Seller', 'Other'].map(v => opt(v, c.role)).join('')}</select></label>
+  const c = findContact(cid) || { name: '', type: 'Buyer', stage: 'New lead', source: '', email: '', phone: '', market: '', budget: 0, preapproved: 0, timeline: '', minBeds: 0, strategy: 'Rental', minCoc: 6, lastContact: '', note: '' };
+  const linked = cid ? state.deals.filter(d => d.client === cid) : [];
+  modal(cid ? c.name : 'Add a client or contact', `<form id="contact-form" data-id="${cid || ''}"><div class="dialog-form">
+  <label>Full name<input class="field" name="name" value="${E(c.name)}" maxlength="100" required></label>
+  <label>Type<select class="select" name="type" id="contact-type">${CONTACT_TYPES.map(v => opt(v, c.type)).join('')}</select></label>
+  <label>Stage<select class="select" name="stage">${CLIENT_STAGES.map(v => opt(v, c.stage)).join('')}</select></label>
+  <label>Lead source<input class="field" name="source" value="${E(c.source)}" maxlength="60" placeholder="Referral, website, open house…"></label>
   <label>Email<input class="field" name="email" type="email" value="${E(c.email)}" maxlength="200"></label>
   <label>Phone<input class="field" name="phone" type="tel" value="${E(c.phone)}" maxlength="40"></label>
-  <label>Target market<input class="field" name="market" value="${E(c.market)}" maxlength="80" placeholder="City"></label>
-  <label>Maximum budget ($)<input class="field" name="budget" type="number" value="${c.budget}" min="0" step="any" required></label>
+  <label>Market / area<input class="field" name="market" value="${E(c.market)}" maxlength="80" placeholder="City or neighborhood"></label>
+  <label>Last contacted<input class="field" type="date" name="lastContact" value="${E(c.lastContact)}" max="${today()}"></label>
+  <fieldset class="full sub-fields" data-for="buyer"><legend>Buyer details</legend><div class="dialog-form">
+  <label>Budget ($)<input class="field" name="budget" type="number" value="${c.budget || ''}" min="0" step="any"></label>
+  <label>Pre-approved amount ($)<input class="field" name="preapproved" type="number" value="${c.preapproved || ''}" min="0" step="any"></label>
+  <label>Timeline<select class="select" name="timeline">${['', '0–3 months', '3–6 months', '6–12 months', '12+ months'].map(v => opt(v, c.timeline, v || 'Not set')).join('')}</select></label>
+  <label>Minimum bedrooms<input class="field" name="minBeds" type="number" value="${c.minBeds || ''}" min="0" max="20"></label></div></fieldset>
+  <fieldset class="full sub-fields" data-for="investor"><legend>Investment criteria</legend><div class="dialog-form">
   <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip'].map(s => opt(s, c.strategy, strategyName(s))).join('')}</select></label>
-  <label>Target cash-on-cash (%)<input class="field" name="minCoc" type="number" min="0" max="1000" value="${c.minCoc}" step="any" required></label>
-  <label class="full">Relationship notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(c.note)}</textarea></label></div>
-  <p class="modal-note">Stored in this browser. Recording an email does not send anything.</p>${actions('Save person', cid ? `<button type="button" class="button danger-text" data-action="delete-contact" data-id="${cid}">${ico('trash')}Delete</button>` : '')}</form>`);
+  <label>Target cash-on-cash (%)<input class="field" name="minCoc" type="number" min="0" max="1000" value="${c.minCoc}" step="any"></label></div></fieldset>
+  <label class="full">Notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(c.note)}</textarea></label></div>
+  ${linked.length ? `<div class="linked-deals"><h3>Transactions</h3>${linked.map(d => `<button type="button" class="client-chip" data-action="open-deal" data-id="${d.id}"><span><b>${E(d.name)}</b><small>${E(d.stage)} · ${money(d.price || d.listPrice)}</small></span></button>`).join('')}</div>` : ''}
+  <div class="dialog-actions">${cid ? `<button type="button" class="button danger-text" data-action="delete-contact" data-id="${cid}">${ico('trash')}Delete</button><button type="button" class="button" data-action="contact-matches" data-id="${cid}">Matching properties</button>` : ''}<span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">Save</button></div></form>`, true);
+  syncContactFields();
+}
+export function syncContactFields() {
+  const t = document.getElementById('contact-type')?.value || '';
+  document.querySelectorAll('.sub-fields').forEach(f => { f.hidden = f.dataset.for === 'buyer' ? !/Buyer/.test(t) : !/Investor/.test(t); });
 }
 
-export function taskForm(tid) {
-  const t = state.tasks.find(x => x.id === tid) || { title: '', property: ui.selected, detail: '', due: '' };
-  modal(tid ? 'Edit action' : 'Create a next action', `<form id="task-form" data-id="${tid || ''}"><div class="dialog-form">
+export function taskForm(tid, preset = {}) {
+  const t = state.tasks.find(x => x.id === tid) || { title: '', property: preset.deal ? (preset.property || '') : ui.selected, detail: '', due: '', deal: preset.deal || '', contact: preset.contact || '' };
+  modal(tid ? 'Edit action' : 'Create a next action', `<form id="task-form" data-id="${tid || ''}"><input type="hidden" name="deal" value="${E(t.deal || '')}"><input type="hidden" name="contact" value="${E(t.contact || '')}"><div class="dialog-form">${t.deal ? `<p class="full small muted">For transaction: <b>${E(state.deals.find(x => x.id === t.deal)?.name || '')}</b></p>` : ''}
   <label class="full">Action<input class="field" name="title" required maxlength="150" value="${E(t.title)}" placeholder="e.g. Request current insurance quote"></label>
   <label>Property<select class="select" name="property"><option value="">No property</option>${state.properties.map(p => opt(p.id, t.property, p.address)).join('')}</select></label>
   <label>Due date<input class="field" type="date" name="due" value="${E(t.due)}"></label>
@@ -65,6 +81,10 @@ export function actualsForm(pid) {
 
 export function contactMatches(cid) {
   const c = findContact(cid);
+  if (/Buyer/.test(c.type) && !/Investor/.test(c.type)) {
+    const list = buyerMatches(c);
+    return modal(`Matching properties · ${c.name}`, `<p class="small muted">Criteria: ${E(c.market || 'any market')}, up to ${money(c.preapproved || c.budget)}${c.minBeds ? `, ${c.minBeds}+ bedrooms` : ''}.</p>${list.map(({ p, checks, score }) => `<div class="match match-row"><img src="${photoSrc(p)}" alt=""><div><strong>${E(p.address)} · ${money(p.assumptions.price)}</strong><div class="pill-row">${checks.map(([label, ok]) => `<span class="tag ${ok ? '' : 'amber'}">${ok ? '✓' : '✗'} ${label}</span>`).join('')}</div><button class="text-button" data-action="modal-deal" data-id="${p.id}">Open property</button></div><b class="score">${Math.round(score * 100)}%</b></div>`).join('') || '<p class="muted">No active properties.</p>'}`);
+  }
   const list = state.properties.filter(p => p.stage !== 'Closed').map(p => {
     const a = analyze(withDefaults(p.assumptions));
     const checks = [['Market', !!c.market && p.city.toLowerCase().includes(c.market.toLowerCase())], ['Price', p.assumptions.price <= c.budget], ['Strategy', p.strategy === c.strategy], ...(c.strategy !== 'Flip' ? [['Return', a.coc != null && a.coc >= c.minCoc]] : [])];
@@ -80,7 +100,10 @@ export function photoDialog(pid) {
 }
 
 export function settingsDialog() {
-  modal('Workspace & data', `<form id="settings-form"><div class="dialog-form"><label>Workspace name<input class="field" name="workspace" maxlength="60" value="${E(state.settings.workspace)}"></label><label>Your name<input class="field" name="owner" maxlength="60" value="${E(state.settings.owner)}"></label></div>
+  modal('Workspace & data', `<form id="settings-form"><div class="dialog-form"><label>Workspace name<input class="field" name="workspace" maxlength="60" value="${E(state.settings.workspace)}"></label><label>Your name<input class="field" name="owner" maxlength="60" value="${E(state.settings.owner)}"></label>
+  <label>I use Keyline as<select class="select" name="mode">${[['agent', 'A real estate agent'], ['investor', 'An investor'], ['both', 'Both']].map(([v, l]) => opt(v, state.settings.mode, l)).join('')}</select></label>
+  <label>Annual GCI goal ($)<input class="field" type="number" min="0" step="any" name="gciGoal" value="${state.settings.gciGoal}"></label>
+  <label>Appearance<select class="select" name="theme">${[['system', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => opt(v, state.settings.theme, l)).join('')}</select></label></div>
   <div class="data-actions"><button type="button" class="button" data-action="backup">${ico('download')}Export backup (.json)</button><label class="button">${ico('upload')}Restore from backup<input type="file" accept="application/json,.json" id="import-file" hidden></label><button type="button" class="button" data-action="export-csv">${ico('download')}Properties (.csv)</button></div>
   <div class="danger-zone"><h3>Start over</h3><p class="micro muted">Both options replace everything in this browser. Export a backup first. You can undo right after.</p><div class="button-row" style="margin-top:10px"><button type="button" class="button" data-action="reset-sample">Load sample workspace</button><button type="button" class="button danger-text" data-action="reset-empty">${ico('trash')}Start empty</button></div></div>
   ${actions('Save')}</form>`);
@@ -91,21 +114,23 @@ export function palette() {
   modal('Quick find', `<input class="field palette-input" id="palette-input" placeholder="Search properties, people, actions or pages…" autocomplete="off"><div id="palette-results" class="palette-results" role="listbox"></div><p class="micro muted" style="margin-top:10px">↑ ↓ to move · Enter to open · Esc to close</p>`);
   paletteResults('');
 }
-const PAGES = [['overview', 'Overview'], ['opportunities', 'Opportunities'], ['lab', 'Deal lab'], ['pipeline', 'Pipeline'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['contacts', 'People'], ['research', 'Research & roadmap']];
+const PAGES = [['overview', 'Overview'], ['contacts', 'Clients'], ['transactions', 'Transactions'], ['opportunities', 'Properties'], ['lab', 'Deal analysis'], ['pipeline', 'Acquisitions'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['calculators', 'Calculators']];
 export function paletteItems(q) {
   q = q.toLowerCase().trim();
   const items = [
     ...state.properties.map(p => ({ label: p.address, sub: `${p.city} · ${strategyName(p.strategy)} · ${p.stage}`, icon: 'building', action: 'deal', id: p.id, hay: `${p.address} ${p.city} ${p.type} ${p.stage}` })),
-    ...state.contacts.map(c => ({ label: c.name, sub: `${c.role} · ${c.market}`, icon: 'people', action: 'edit-contact', id: c.id, hay: `${c.name} ${c.role} ${c.market} ${c.email}` })),
+    ...state.deals.map(d => ({ label: d.name, sub: `Transaction · ${d.stage} · ${d.address}`, icon: 'key', action: 'open-deal', id: d.id, hay: `${d.name} ${d.address} ${d.stage}` })),
+    ...state.contacts.map(c => ({ label: c.name, sub: `${c.type} · ${c.stage}`, icon: 'people', action: 'edit-contact', id: c.id, hay: `${c.name} ${c.role} ${c.market} ${c.email}` })),
     ...PAGES.map(([v, l]) => ({ label: `Go to ${l}`, sub: 'Page', icon: 'arrow', action: 'nav', view: v, hay: l })),
     { label: 'Add property', sub: 'Action · N', icon: 'plus', action: 'new-property', hay: 'new add property create' },
     { label: 'Add next action', sub: 'Action · T', icon: 'plus', action: 'new-task', hay: 'new add task action todo' },
-    { label: 'Add person', sub: 'Action', icon: 'plus', action: 'new-contact', hay: 'new add person contact investor agent' },
+    { label: 'Add client', sub: 'Action', icon: 'plus', action: 'new-contact', hay: 'new add person client contact buyer seller investor agent lead' },
+    { label: 'New transaction', sub: 'Action', icon: 'plus', action: 'new-deal', hay: 'new transaction deal listing buyer seller contract' },
     { label: 'Export backup', sub: 'Data', icon: 'download', action: 'backup', hay: 'export backup download json' },
     { label: 'Restore backup / settings', sub: 'Data', icon: 'gear', action: 'settings', hay: 'import restore settings workspace reset' },
     { label: 'Take the tour', sub: 'Help', icon: 'spark', action: 'tour', hay: 'tour help guide intro welcome slides how' },
   ];
-  return (q ? items.filter(i => i.hay.toLowerCase().includes(q) || i.label.toLowerCase().includes(q)) : items.filter(i => i.icon === 'building' || i.sub.startsWith('Action'))).slice(0, 9);
+  return (q ? items.filter(i => i.hay.toLowerCase().includes(q) || i.label.toLowerCase().includes(q)) : items.filter(i => i.sub.startsWith('Action') || i.icon === 'arrow').slice(0, 9)).slice(0, 9);
 }
 export function paletteResults(q) {
   const box = document.getElementById('palette-results');

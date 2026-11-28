@@ -4,6 +4,7 @@ import { state, ui, STAGES, findContact } from './store.mjs';
 import { competitors } from './data.mjs';
 import { E, ico, money, pct, compact, count, initials, ago, tone, barChart } from './ui.mjs';
 import { photoSrc, strategyName, stageTag, taskRow, dueInfo } from './lab.mjs';
+import { agentOverview, agentTotals } from './agent.mjs';
 
 /** Headline numbers for a property under its saved strategy. */
 export function headline(p) {
@@ -16,7 +17,7 @@ export function headline(p) {
 const fmtSecondary = v => (v === Infinity ? '∞' : pct(v));
 
 export function disclaimer() {
-  return `<div class="footer-note">${ico('info')}<span>${ui.isSample ? 'Sample workspace with fictional properties and people. ' : ''}Calculations use entered assumptions; they are not appraisals or investment advice. ${ui.storageUnavailable ? '<b>Browser storage is unavailable — export a backup to keep changes.</b>' : 'Changes are saved in this browser. Export a backup regularly.'}</span></div>`;
+  return `<p class="footnote">${ui.storageUnavailable ? '<b>Browser storage is unavailable. Export a backup to keep changes.</b> ' : ''}Figures are calculated from entered assumptions and are not appraisals or investment advice.</p>`;
 }
 
 export function card(p) {
@@ -29,7 +30,7 @@ export function card(p) {
 }
 
 function stat(label, value, detail, icon) {
-  return `<div class="stat"><div class="stat-label">${label}${ico(icon)}</div><div class="metric-value">${value}</div><div class="stat-detail">${detail}</div></div>`;
+  return `<div class="kpi"><div class="kpi-label">${label}${ico(icon)}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${detail}</div></div>`;
 }
 
 export function overview() {
@@ -43,16 +44,22 @@ export function overview() {
   const ranked = [...active].map(p => ({ p, h: headline(p) })).filter(x => x.p.strategy !== 'Flip').sort((a, b) => b.h.primary - a.h.primary).slice(0, 6);
   const upcoming = open.filter(t => t.due).sort((a, b) => a.due.localeCompare(b.due)).concat(open.filter(t => !t.due)).slice(0, 5);
   const hello = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening';
-  if (!state.properties.length) return welcome();
-  return `<div class="page-heading"><div><h1>${hello}.</h1><p>${active.length} active ${active.length === 1 ? 'deal' : 'deals'} · ${open.length} open ${open.length === 1 ? 'action' : 'actions'}${overdue ? ` · <b class="negative">${overdue} overdue</b>` : ''}</p></div><div class="button-row"><button class="button" data-action="palette">${ico('command')}<span class="hide-sm">Quick find</span><kbd>⌘K</kbd></button><button class="button" data-action="nav" data-view="pipeline">${ico('pipeline')}Pipeline</button></div></div>
-  <div class="stats">${stat('Active opportunities', active.length, `${compact(pipelineValue)} in purchase assumptions`, 'building')}${stat('Portfolio equity', compact(port.equity), `${port.count} owned ${port.count === 1 ? 'property' : 'properties'} · ${compact(port.value)} value`, 'wallet')}${stat('Portfolio cash flow', money(port.monthly) + '<small>/mo</small>', 'From recorded actuals', 'chart')}${stat('Next actions', open.length, overdue ? `${overdue} overdue — act today` : 'Nothing overdue', 'clock')}</div>
-  <div class="overview-grid"><section>
-    <div class="dash-charts"><div class="card"><div class="section-heading"><h2>Pipeline by stage</h2><button class="text-button" data-action="nav" data-view="pipeline">Open</button></div>${barChart(byStage)}</div>
-    <div class="card"><div class="section-heading"><h2>Cash flow leaders</h2><span class="micro muted">Monthly, active rentals</span></div>${barChart(ranked.map(x => ({ label: x.p.address.split(' ').slice(1).join(' ') || x.p.address, value: x.h.primary })), { format: money })}</div></div>
-    <div class="section-heading" style="margin-top:26px"><h2>Your shortlist <span class="muted small">/ ${state.properties.filter(p => p.saved).length}</span></h2><button class="text-button" data-action="shortlist">View all</button></div>
-    <div class="property-grid compact">${shortlist.length ? shortlist.map(card).join('') : '<div class="empty">Save a property to build your shortlist.</div>'}</div></section>
-  <aside class="overview-aside"><div><div class="section-heading"><h2>Make the next move</h2><button class="icon-button" data-action="new-task" aria-label="Add task">${ico('plus')}</button></div><div class="card tasks">${upcoming.length ? upcoming.map(taskRow).join('') : '<div class="empty" style="border:0">No open actions. Nice work.</div>'}</div><button class="text-button" style="margin-top:8px" data-action="nav" data-view="tasks">All actions</button></div>
-  <div><div class="section-heading" style="margin-top:20px"><h2>Recent activity</h2></div><div class="card activity">${state.activity.slice(0, 7).map(a => `<div class="activity-row"><span class="dot"></span><div>${E(a.message)}<small>${ago(a.at)}</small></div></div>`).join('') || '<p class="micro muted">Nothing yet.</p>'}</div></div></aside></div>${disclaimer()}`;
+  if (!state.properties.length && !state.contacts.length && !state.deals.length) return welcome();
+  const mode = state.settings.mode;
+  const at = agentTotals();
+  const summary = mode === 'investor'
+    ? `${active.length} active ${active.length === 1 ? 'deal' : 'deals'} · ${open.length} open ${open.length === 1 ? 'action' : 'actions'}`
+    : `${at.pending.length} under contract · ${at.active.length} active · ${open.length} open ${open.length === 1 ? 'action' : 'actions'}`;
+  const investing = `<div class="kpis">${stat('Active opportunities', active.length, `${compact(pipelineValue)} in purchase prices`, 'building')}${stat('Portfolio equity', compact(port.equity), `${port.count} owned · ${compact(port.value)} value`, 'wallet')}${stat('Portfolio cash flow', money(port.monthly) + '<small>/mo</small>', `Forecast ${money(port.forecast)}/mo`, 'chart')}${stat('Saved properties', state.properties.filter(p => p.saved).length, 'On your shortlist', 'bookmark')}</div>
+    <div class="split"><div class="card"><div class="section-heading"><h2>Acquisitions by stage</h2><button class="text-button" data-action="nav" data-view="pipeline">Open</button></div>${barChart(byStage)}</div>
+    <div class="card"><div class="section-heading"><h2>Cash flow leaders</h2><span class="micro muted">Monthly · active rentals</span></div>${barChart(ranked.map(x => ({ label: x.p.address.split(' ').slice(1).join(' ') || x.p.address, value: x.h.primary })), { format: money })}</div></div>`;
+  return `<div class="page-heading"><div><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p>${summary}${overdue ? ` · <b class="negative">${overdue} overdue</b>` : ''}</p></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
+  <div class="overview-grid"><section class="overview-main">
+    ${mode !== 'investor' ? `${mode === 'both' ? '<h2 class="band-title">Clients & deals</h2>' : ''}${agentOverview()}` : ''}
+    ${mode !== 'agent' ? `${mode === 'both' ? '<h2 class="band-title">Investing</h2>' : ''}${investing}` : ''}
+  </section>
+  <aside class="overview-aside"><div class="card"><div class="section-heading"><h2>Next actions</h2><button class="icon-button" data-action="new-task" aria-label="Add next action">${ico('plus')}</button></div><div class="tasks">${upcoming.length ? upcoming.map(taskRow).join('') : '<p class="empty-cell">No open actions.</p>'}</div><button class="text-button" data-action="nav" data-view="tasks">All actions</button></div>
+  <div class="card"><div class="section-heading"><h2>Activity</h2></div><div class="activity">${state.activity.slice(0, 8).map(a => `<div class="activity-row"><span class="dot"></span><div>${E(a.message)}<small>${ago(a.at)}</small></div></div>`).join('') || '<p class="micro muted">Nothing yet.</p>'}</div></div></aside></div>`;
 }
 
 function welcome() {
@@ -65,19 +72,19 @@ export function opportunities() {
     && `${p.address} ${p.city} ${p.type} ${p.neighborhood} ${p.note}`.toLowerCase().includes(f.query.toLowerCase()));
   const sorters = { price: (a, b) => a.assumptions.price - b.assumptions.price, return: (a, b) => headline(b).ranking - headline(a).ranking, newest: (a, b) => (b.created || '').localeCompare(a.created || '') };
   if (sorters[f.sort]) list = [...list].sort(sorters[f.sort]);
-  return `<div class="page-heading"><div><h1>Find your next opportunity.</h1><p>Compare the numbers. Connect the people. Move with a plan.</p></div><div class="button-row">${ui.compare.length ? `<button class="button lime" data-action="nav" data-view="compare">${ico('compare')}Compare ${ui.compare.length}</button>` : ''}<button class="button" data-action="export-csv">${ico('download')}CSV</button><button class="button primary" data-action="new-property">${ico('plus')}Add</button></div></div>
+  return `<div class="page-heading"><div><h1>Properties</h1><p>Every property you are evaluating, listing or own, with its numbers one click away.</p></div><div class="button-row">${ui.compare.length ? `<button class="button lime" data-action="nav" data-view="compare">${ico('compare')}Compare ${ui.compare.length}</button>` : ''}<button class="button" data-action="export-csv">${ico('download')}CSV</button><button class="button primary" data-action="new-property">${ico('plus')}Add</button></div></div>
   <div class="toolbar"><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip'].map(s => `<button class="filter ${f.strategy === s ? 'active' : ''}" data-action="filter" data-value="${s}" aria-pressed="${f.strategy === s}">${s === 'All' ? 'All' : strategyName(s)}</button>`).join('')}</div>
   <select class="select" id="market-filter" aria-label="Filter market">${['All markets', ...new Set(state.properties.map(p => p.city))].map(c => `<option ${f.city === c ? 'selected' : ''}>${E(c)}</option>`).join('')}</select>
   <select class="select" id="stage-filter" aria-label="Filter stage">${['All stages', ...STAGES].map(s => `<option ${f.stage === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
   <button class="button ${f.saved ? 'lime' : ''}" data-action="saved-filter" aria-pressed="${f.saved}">${ico('bookmark')}Saved</button>
   <select class="select" id="sort-filter" aria-label="Sort properties"><option value="recent" ${f.sort === 'recent' ? 'selected' : ''}>Workspace order</option><option value="return" ${f.sort === 'return' ? 'selected' : ''}>Best return</option><option value="price" ${f.sort === 'price' ? 'selected' : ''}>Lowest price</option></select>
+  <label class="inline-search">${ico('search')}<input id="property-search" placeholder="Address, city, notes…" value="${E(f.query)}" aria-label="Search properties"></label>
   <span class="result-count">${list.length} ${list.length === 1 ? 'property' : 'properties'}</span></div>
-  ${f.query ? `<div class="pill-row"><span class="tag">Search: ${E(f.query)}</span><button class="text-button" data-action="clear-query">Clear search</button></div>` : ''}
   <div class="property-grid">${list.length ? list.map(card).join('') : `<div class="empty"><h3>No properties match.</h3><p>Try another market or clear your filters.</p><button class="button" style="margin-top:15px" data-action="clear-filters">Clear filters</button></div>`}</div>${disclaimer()}`;
 }
 
 export function pipeline() {
-  return `<div class="page-heading"><div><h1>Keep every deal moving.</h1><p>Drag a card to change its stage. One property record, from first conversation to closing.</p></div><button class="button" data-action="export-csv">${ico('download')}Export</button></div>
+  return `<div class="page-heading"><div><h1>Acquisitions</h1><p>Investment properties from first look to closing. Drag a card to change its stage.</p></div><button class="button" data-action="export-csv">${ico('download')}Export</button></div>
   <div class="pipeline">${STAGES.map(s => {
     const ps = state.properties.filter(p => p.stage === s);
     return `<section class="column" data-stage="${s}"><div class="column-head">${s}<span>${ps.length}</span></div><div class="column-total">${compact(ps.reduce((n, p) => n + p.assumptions.price, 0))}</div>${ps.map(p => {
@@ -92,7 +99,7 @@ export function tasks() {
   const list = state.tasks.filter(t => (f === 'open' ? !t.done : f === 'done' ? t.done : true));
   const groups = [['Overdue', t => dueInfo(t)?.cls === 'overdue'], ['Today', t => dueInfo(t)?.cls === 'today'], ['Upcoming', t => t.due && !['overdue', 'today'].includes(dueInfo(t)?.cls)], ['No due date', t => !t.due]];
   const sorted = [...list].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-  return `<div class="page-heading"><div><h1>Next actions.</h1><p>Every deal moves forward one clear step at a time.</p></div><button class="button primary" data-action="new-task">${ico('plus')}New action</button></div>
+  return `<div class="page-heading"><div><h1>Next actions</h1><p>Everything that needs doing across clients, transactions and properties.</p></div><button class="button primary" data-action="new-task">${ico('plus')}New action</button></div>
   <div class="toolbar"><div class="filters">${[['open', 'Open'], ['done', 'Completed'], ['all', 'All']].map(([k, l]) => `<button class="filter ${f === k ? 'active' : ''}" data-action="task-filter" data-value="${k}">${l}</button>`).join('')}</div><span class="result-count">${list.length} ${list.length === 1 ? 'action' : 'actions'}</span></div>
   ${f === 'done' ? `<div class="card tasks">${sorted.map(taskRow).join('') || '<div class="empty" style="border:0">Nothing completed yet.</div>'}</div>` : [...groups.map(([name, test]) => [name, sorted.filter(t => !t.done && test(t))]), ['Completed', sorted.filter(t => t.done)]].map(([name, g]) => g.length ? `<h3 class="group-title">${name} <span class="muted small">${g.length}</span></h3><div class="card tasks">${g.map(taskRow).join('')}</div>` : '').join('') || '<div class="empty">No actions. Add one to keep a deal moving.</div>'}${disclaimer()}`;
 }
@@ -108,7 +115,7 @@ export function contacts() {
 export function compare() {
   const ps = ui.compare.map(id => state.properties.find(p => p.id === id)).filter(Boolean);
   if (ps.length < 2) {
-    return `<div class="page-heading"><div><h1>Compare deals side by side.</h1><p>Pick two to four properties.</p></div></div><div class="compare-pick">${state.properties.map(p => `<label class="pick ${ui.compare.includes(p.id) ? 'on' : ''}"><input type="checkbox" data-compare="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''}><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)} · ${money(p.assumptions.price)}</small></span></label>`).join('')}</div>${disclaimer()}`;
+    return `<div class="page-heading"><div><h1>Compare</h1><p>Select two to four properties.</p></div></div><div class="compare-pick">${state.properties.map(p => `<label class="pick ${ui.compare.includes(p.id) ? 'on' : ''}"><input type="checkbox" data-compare="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''}><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)} · ${money(p.assumptions.price)}</small></span></label>`).join('')}</div>${disclaimer()}`;
   }
   const rows = ps.map(p => { const a = withDefaults(p.assumptions); return { p, a, r: analyze(a), b: brrrr(a), f: flip(a) }; });
   const metrics = [
@@ -117,7 +124,7 @@ export function compare() {
     ['Cap rate', x => x.r.capRate, v => pct(v), 'high'], ['DSCR', x => x.r.dscr, v => (v == null ? '—' : v.toFixed(2) + '×'), 'high'], ['1% rule', x => x.r.onePercent, v => pct(v, 2), 'high'],
     ['BRRRR cash left', x => Math.max(0, x.b.cashLeft), money, 'low'], ['Flip profit', x => x.f.profit, money, 'high'], ['Flip return on cash', x => x.f.roi, v => pct(v), 'high'],
   ];
-  return `<div class="page-heading"><div><h1>Compare deals side by side.</h1><p>Best value in each row is highlighted. All figures use saved assumptions.</p></div><button class="button" data-action="clear-compare">Clear selection</button></div>
+  return `<div class="page-heading"><div><h1>Compare</h1><p>The best value in each row is highlighted. All figures use saved assumptions.</p></div><button class="button" data-action="clear-compare">Clear selection</button></div>
   <div class="table-wrap"><table class="data-table compare-table"><thead><tr><th></th>${rows.map(x => `<th><img src="${photoSrc(x.p)}" alt=""><button class="property-address" data-action="deal" data-id="${x.p.id}">${E(x.p.address)}</button><small>${E(x.p.city)}</small></th>`).join('')}</tr></thead>
   <tbody>${metrics.map(([label, get, fmt = v => E(v), better]) => {
     const vals = rows.map(get);
@@ -145,8 +152,8 @@ export function portfolioTotals() {
 export function portfolio() {
   const owned = state.properties.filter(p => p.stage === 'Closed');
   const t = portfolioTotals();
-  return `<div class="page-heading"><div><h1>Your portfolio.</h1><p>Compare what you underwrote with what actually happened.</p></div><button class="button" data-action="nav" data-view="pipeline">${ico('pipeline')}Pipeline</button></div>
-  <div class="stats">${stat('Estimated value', compact(t.value), `${t.count} ${t.count === 1 ? 'property' : 'properties'}`, 'building')}${stat('Loan balances', compact(t.debt), 'Amortized from acquisition date', 'key')}${stat('Equity', compact(t.equity), t.value ? `${pct(t.equity / t.value * 100, 0)} of property value` : '—', 'wallet')}${stat('Actual cash flow', money(t.monthly) + '<small>/mo</small>', `Forecast ${money(t.forecast)}/mo · ${t.monthly >= t.forecast ? 'ahead' : 'behind'} by ${money(Math.abs(t.monthly - t.forecast))}`, 'chart')}</div>
+  return `<div class="page-heading"><div><h1>Portfolio</h1><p>Owned properties: forecast versus recorded actuals.</p></div><button class="button" data-action="nav" data-view="pipeline">${ico('pipeline')}Pipeline</button></div>
+  <div class="kpis">${stat('Estimated value', compact(t.value), `${t.count} ${t.count === 1 ? 'property' : 'properties'}`, 'building')}${stat('Loan balances', compact(t.debt), 'Amortized from acquisition date', 'key')}${stat('Equity', compact(t.equity), t.value ? `${pct(t.equity / t.value * 100, 0)} of property value` : '—', 'wallet')}${stat('Actual cash flow', money(t.monthly) + '<small>/mo</small>', `Forecast ${money(t.forecast)}/mo · ${t.monthly >= t.forecast ? 'ahead' : 'behind'} by ${money(Math.abs(t.monthly - t.forecast))}`, 'chart')}</div>
   ${owned.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Property</th><th>Acquired</th><th>Value</th><th>Equity</th><th>Forecast cash flow</th><th>Actual cash flow</th><th>Variance</th><th></th></tr></thead><tbody>${owned.map(p => {
     const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
     const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
