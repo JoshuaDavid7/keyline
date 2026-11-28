@@ -1129,3 +1129,36 @@ details.form-section[open] > summary .sum-meta { visibility: hidden }
   .spark { flex-basis: 48px; height: 22px }
   .viz-tip { font-size: 13px }
 }
+
+/* ---------- Colorful stat cards (each tile carries its own color) ---------- */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible }
+.kpis > .kpi { --tc: var(--accent); position: relative; overflow: hidden; isolation: isolate; padding: 16px 16px 15px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--tc) 24%, var(--line));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tc) 17%, var(--surface)) 0%, color-mix(in srgb, var(--tc) 6%, var(--surface)) 62%, var(--surface) 100%);
+  box-shadow: 0 1px 2px rgba(14, 23, 38, .04), 0 8px 22px -10px color-mix(in srgb, var(--tc) 45%, transparent);
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), box-shadow .18s }
+.kpis > .kpi.tint-1 { --tc: var(--s1) } .kpis > .kpi.tint-2 { --tc: var(--s2) } .kpis > .kpi.tint-3 { --tc: var(--s3) } .kpis > .kpi.tint-4 { --tc: var(--s4) }
+.kpis > .kpi::before { content: ""; position: absolute; z-index: -1; right: -34px; top: -38px; width: 120px; height: 120px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--tc) 26%, transparent) 0%, transparent 70%); pointer-events: none }
+.kpis > .kpi::after { content: ""; position: absolute; z-index: -1; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--tc), color-mix(in srgb, var(--tc) 30%, transparent)); opacity: .55 }
+.kpis > .kpi .chip-icon { width: 32px; height: 32px; border-radius: 10px; background: var(--tc); color: #fff; box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--tc) 60%, transparent) }
+.kpis > .kpi .chip-icon svg { width: 16px; height: 16px; stroke-width: 2 }
+.kpis > .kpi .kpi-label { color: var(--fg-2); font-weight: 500 }
+.kpis > .kpi .kpi-value { font-size: 28px; font-weight: 650; letter-spacing: -.025em; color: var(--fg) }
+.kpis > .kpi .kpi-sub { color: color-mix(in srgb, var(--fg-2) 82%, var(--tc)) }
+.kpis > .kpi .meter { height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--tc) 18%, var(--surface)) }
+.kpis > .kpi .meter span { background: linear-gradient(90deg, color-mix(in srgb, var(--tc) 70%, var(--surface)), var(--tc)); border-radius: 4px }
+.kpis > .kpi .spark-line { stroke: var(--tc); stroke-width: 2 }
+.kpis > .kpi .spark-area { fill: var(--tc); opacity: .14 }
+.kpis > .kpi .spark i { background: var(--tc); box-shadow: 0 0 0 2px var(--surface), 0 0 0 5px color-mix(in srgb, var(--tc) 22%, transparent) }
+.kpis > .kpi-link { cursor: pointer }
+.kpis > .kpi-link:hover { background: linear-gradient(150deg, color-mix(in srgb, var(--tc) 22%, var(--surface)) 0%, color-mix(in srgb, var(--tc) 8%, var(--surface)) 62%, var(--surface) 100%); transform: translateY(-2px); box-shadow: 0 1px 2px rgba(14, 23, 38, .05), 0 14px 28px -12px color-mix(in srgb, var(--tc) 60%, transparent) }
+.kpis > .kpi-link:active { transform: scale(.98) }
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 820px) {
+  .kpis { gap: 10px; margin-bottom: 16px }
+  .kpis > .kpi { padding: 14px 14px 13px; border-radius: 18px }
+  .kpis > .kpi .kpi-value { font-size: 24px }
+  .kpis > .kpi .chip-icon { width: 30px; height: 30px; border-radius: 9px }
+  .kpis > .kpi .kpi-head { gap: 8px }
+  .kpis > .kpi .kpi-label { font-size: 12.5px }
+}
+@media (max-width: 360px) { .kpis > .kpi .kpi-value { font-size: 21px } }

@@ -131,7 +131,7 @@ function agentKpis(t, where) {
   ${statTile({ label: 'Pending GCI', value: money(t.pendingGci), count: Math.round(t.pendingGci), icon: 'doc', tint: 2, sub: `${t.pending.length} under contract${t.pending.length ? ' · ' + compact(t.pending.reduce((n, d) => n + dealPrice(d), 0)) + ' volume' : ''}`, action: where === 'overview' ? 'nav' : '', view: 'transactions' })}
   ${where === 'overview'
     ? statTile({ label: 'Active listings', value: String(t.listings), count: t.listings, fmt: 'int', icon: 'building', tint: 3, sub: `${t.active.length - t.listings} active ${t.active.length - t.listings === 1 ? 'buyer' : 'buyers'} · ${t.prospects.length} prospects`, action: 'nav', view: 'transactions' })
-    : statTile({ label: 'Active pipeline GCI', value: money(t.activeGci + t.prospectGci), count: Math.round(t.activeGci + t.prospectGci), icon: 'pipeline', tint: 3, sub: `${t.active.length} active · ${t.prospects.length} prospects` })}
+    : statTile({ label: 'Pipeline GCI', value: money(t.activeGci + t.prospectGci), count: Math.round(t.activeGci + t.prospectGci), icon: 'pipeline', tint: 3, sub: `${t.active.length} active · ${t.prospects.length} prospects` })}
   ${where === 'overview'
     ? statTile({ label: 'Clients to follow up', value: String(staleClients().length), count: staleClients().length, fmt: 'int', icon: 'people', tint: 4, sub: 'No contact in 14+ days', action: 'nav', view: 'contacts' })
     : statTile({ label: 'Closing in 30 days', value: String(t.in30.length), count: t.in30.length, fmt: 'int', icon: 'calendar', tint: 4, sub: next ? E(next) : 'None scheduled' })}</div>`;

@@ -128,7 +128,7 @@ export function sparkline(values, { title = '' } = {}) {
 export function statTile({ label, value, sub = '', icon = '', tint = 1, count = null, fmt = 'money', delta = null, spark = null, progress = null, progressLabel = '', action = '', view = '', id = '' }) {
   const tag = action ? 'button' : 'div';
   const attrs = action ? `data-action="${esc(action)}"${view ? ` data-view="${esc(view)}"` : ''}${id ? ` data-id="${esc(id)}"` : ''}` : '';
-  return `<${tag} class="kpi ${action ? 'kpi-link' : ''}" ${attrs}>
+  return `<${tag} class="kpi tint-${tint} ${action ? 'kpi-link' : ''}" ${attrs}>
   <div class="kpi-head">${icon ? `<span class="chip-icon t${tint}">${ico(icon)}</span>` : ''}<span class="kpi-label">${label}</span></div>
   <div class="kpi-main"><div class="kpi-value" ${count != null ? `data-count="${count}" data-fmt="${fmt}"` : ''}>${value}</div>${spark || ''}</div>
   ${delta ? `<div class="delta ${delta.good ? 'good' : 'bad'}">${delta.up ? '▲' : '▼'} ${esc(delta.text)}</div>` : ''}
