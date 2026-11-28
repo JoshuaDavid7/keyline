@@ -1,7 +1,8 @@
 // Deal lab: editable assumptions on the left, live analysis on the right.
 import { analyze, scenario, project, brrrr, flip, maxOffer, sensitivity, compValue, withDefaults } from './finance.mjs';
 import { state, ui, STAGES, findContact } from './store.mjs';
-import { E, ico, money, pct, compact, count, tone, fmtDate, lineChart, ring, isMobile } from './ui.mjs';
+import { E, ico, money, pct, compact, count, tone, fmtDate, ring, isMobile } from './ui.mjs';
+import { areaChart, hbars, segBar } from './charts.mjs';
 
 export const photoSrc = p => p.photoData || `assets/house-${p.photo || 1}.jpg`;
 export const strategyName = s => ({ Rental: 'Buy & hold', BRRRR: 'BRRRR', Flip: 'Fix & flip' }[s] || s);
@@ -50,10 +51,44 @@ export function lab() {
   <div class="deal-top"><div class="filters" role="group" aria-label="Strategy">${['Rental', 'BRRRR', 'Flip'].map(s => `<button class="filter ${t === s ? 'active' : ''}" data-action="lab-type" data-value="${s}" aria-pressed="${t === s}">${strategyName(s)}</button>`).join('')}</div>
   <div class="button-row"><select class="select d-only" id="property-select" aria-label="Select property to analyze">${state.properties.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${E(x.address)}</option>`).join('')}</select><button class="button d-only" data-action="revert-analysis" title="Discard unsaved changes">${ico('refresh')}<span class="hide-sm">Revert</span></button><button class="button primary d-only" data-action="save-analysis">${ico('check')}Save</button></div></div>
   <div class="deal-layout"><form class="card deal-inputs" id="assumption-form" novalidate><div class="inputs-title m-only">Assumptions<small>Tap a group to edit</small></div>${SECTIONS[t].map(([title, keys]) => `<details class="form-section" data-section="${title}" ${!isMobile() || ui.openSections.has(title) ? 'open' : ''}><summary><h3>${title}</h3><span class="sum-meta" data-summary="${title}">${sectionSummary(keys)}</span>${ico('arrow')}</summary><div class="inputs">${keys.map(field).join('')}${t === 'Flip' && title === 'Financing' ? `<label class="check-label"><input type="checkbox" id="rehab-financed" ${ui.draft.flipRehabFinanced ? 'checked' : ''}> Lender also funds renovation</label>` : ''}</div></details>`).join('')}<p class="micro muted form-foot">${FOOTNOTES[t]}</p></form>
-  <div><div class="tabs" role="tablist">${tabs(t).map(([k, label]) => `<button role="tab" class="tab ${ui.labTab === k ? 'active' : ''}" aria-selected="${ui.labTab === k}" data-action="lab-tab" data-value="${k}">${label}</button>`).join('')}</div><div id="lab-results"></div></div></div>
+  <div>${whatIf(p, t)}<div class="tabs" role="tablist">${tabs(t).map(([k, label]) => `<button role="tab" class="tab ${ui.labTab === k ? 'active' : ''}" aria-selected="${ui.labTab === k}" data-action="lab-tab" data-value="${k}">${label}</button>`).join('')}</div><div id="lab-results"></div></div></div>
   <div class="card lab-people" style="margin-top:22px"><div class="section-heading"><h2>Contacts & next actions</h2>${stageTag(p.stage)}</div><div class="button-row"><select class="select" id="linked-contact" aria-label="Linked person"><option value="">No person linked</option>${state.contacts.map(x => `<option value="${x.id}" ${x.id === p.contact ? 'selected' : ''}>${E(x.name)} · ${E(x.role)}</option>`).join('')}</select><select class="select" id="deal-stage" aria-label="Deal stage">${STAGES.map(s => `<option ${s === p.stage ? 'selected' : ''}>${s}</option>`).join('')}</select><button class="button" data-action="new-task">${ico('plus')}Add next action</button>${c?.email ? `<a class="button" href="${E(mailto(p, c))}">${ico('mail')}Email ${E(c.name.split(' ')[0])}</a>` : ''}</div>
   <div class="lab-tasks">${state.tasks.filter(x => x.property === p.id).map(taskRow).join('') || '<p class="micro muted">No next actions for this property yet.</p>'}</div>
   <label class="field-label" style="margin-top:18px">Deal notes<textarea id="deal-note" class="field note-editor" maxlength="3000">${E(p.note)}</textarea></label><button class="text-button" style="margin-top:9px" data-action="save-note">Save note</button><div id="match-summary">${matchSummary(p)}</div></div>`;
+}
+
+// ---------- What-if sliders ----------
+const SLIDERS = { Rental: ['price', 'rent', 'rate', 'down'], BRRRR: ['price', 'rehab', 'arv', 'refiLtv'], Flip: ['price', 'rehab', 'arv', 'holdMonths'] };
+const SLIDER_LABEL = { price: 'Purchase price', rent: 'Monthly rent', rate: 'Interest rate', down: 'Down payment', rehab: 'Renovation', arv: 'After-repair value', refiLtv: 'Refinance LTV', holdMonths: 'Months to sell' };
+export function sliderFmt(key, v) {
+  if (key === 'rate') return `${(+v).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}%`;
+  if (key === 'down' || key === 'refiLtv') return `${Math.round(v)}%`;
+  if (key === 'holdMonths') return `${Math.round(v)} mo`;
+  return money(+v);
+}
+/** Slider range anchored to the saved value, so the scale stays put while dragging. */
+export function sliderRange(key, saved, current) {
+  const r = (lo, hi, step) => [Math.min(lo, current), Math.max(hi, current), step];
+  switch (key) {
+    case 'price': return r(Math.round(saved * 0.7 / 1000) * 1000, Math.round(saved * 1.3 / 1000) * 1000, 1000);
+    case 'arv': return r(Math.round(saved * 0.7 / 1000) * 1000, Math.round(saved * 1.3 / 1000) * 1000, 1000);
+    case 'rent': return r(Math.round(saved * 0.6 / 25) * 25, Math.round(saved * 1.4 / 25) * 25, 25);
+    case 'rehab': return r(0, Math.max(50000, Math.round(saved * 2 / 500) * 500), 500);
+    case 'rate': return r(2, 12, 0.125);
+    case 'down': return r(0, 100, 5);
+    case 'refiLtv': return r(50, 85, 1);
+    case 'holdMonths': return r(1, 24, 1);
+    default: return r(0, saved * 2 || 100, 1);
+  }
+}
+export const sliderPct = (v, min, max) => (max > min ? ((v - min) / (max - min)) * 100 : 0);
+function whatIf(p, t) {
+  const saved = withDefaults(p.assumptions);
+  return `<section class="card whatif" aria-label="What-if sliders"><div class="section-heading"><div><h2>What if?</h2><p class="micro muted">Drag to explore. The tick marks your saved value; results update live.</p></div><button class="text-button" data-action="revert-analysis">Reset</button></div>
+  <div class="sliders">${SLIDERS[t].map(k => { const [min, max, step] = sliderRange(k, saved[k], ui.draft[k]); const v = ui.draft[k];
+    return `<label class="slider"><span class="slider-top"><span>${SLIDER_LABEL[k]}</span><b id="sv-${k}">${sliderFmt(k, v)}</b></span>
+    <span class="slider-track"><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-slider="${k}" aria-label="${SLIDER_LABEL[k]}" style="--p:${sliderPct(v, min, max)}%"><i class="saved-tick" style="left:${sliderPct(saved[k], min, max)}%" aria-hidden="true"></i></span>
+    <span class="slider-scale"><span>${sliderFmt(k, min)}</span><span>${sliderFmt(k, max)}</span></span></label>`; }).join('')}</div></section>`;
 }
 
 /** One-line summary shown on a collapsed input group, e.g. "$265K · $7.9K · $12K". */
@@ -143,8 +178,9 @@ function summary(d, t) {
   }
   return `<div class="deal-stats">${tile('Monthly cash flow', money(a.monthly), 'After debt & CapEx reserve', true)}${tile('Cash-on-cash return', pct(a.coc), 'Annual / cash invested')}${tile('Cap rate', pct(a.capRate), 'NOI / purchase price')}</div>
   ${math(`CoC = (NOI − debt − reserve) ÷ cash = (${money(a.noi)} − ${money(a.debt)} − ${money(a.capex)}) ÷ ${money(a.cash)} = ${pct(a.coc, 2)} &nbsp;·&nbsp; cap = ${money(a.noi)} ÷ ${money(d.price)} = ${pct(a.capRate, 2)}`)}<div style="height:14px"></div>
+  ${a.cashflow >= 0 ? `<div class="card rent-split"><div class="section-heading"><div><h2>Where each rent dollar goes</h2><p class="micro muted">${money(a.gross)} scheduled rent per year · hover or tap a segment</p></div></div>${segBar([{ label: 'Your cash flow', value: a.cashflow }, { label: 'Mortgage payments', value: a.debt }, { label: 'Operating expenses', value: a.operating }, { label: 'CapEx reserve', value: a.capex }, { label: 'Vacancy', value: a.vacancyLoss }], { format: money, title: 'Scheduled rent' })}</div>` : `<div class="card rent-split negative-note"><h2>Rent doesn't cover costs yet</h2><p class="small muted">Expenses, debt and reserves exceed rent by ${money(-a.cashflow)} a year. Try a lower price or more rent with the sliders above.</p></div>`}
   <div class="card"><div class="section-heading"><h2>Cash flow</h2><span class="tag">Entered assumptions</span></div><div class="breakdown"><div class="ledger">${ledgerRow('Scheduled rent / year', a.gross)}${ledgerRow('Vacancy allowance', -a.vacancyLoss)}${ledgerRow('Operating expenses', -a.operating)}${ledgerRow('Net operating income', a.noi, true)}${ledgerRow('Annual debt service', -a.debt)}${ledgerRow('CapEx reserve', -a.capex)}${ledgerRow('Annual cash flow', a.cashflow, true)}</div>
-  <div><div class="bar-chart">${[['Taxes', d.taxes], ['Insurance', d.insurance], ['Management', a.management], ['Maintenance', a.maintenance], ['HOA / utilities', (d.hoa + d.utilities) * 12]].map(([n, v]) => `<div class="bar-row"><span>${n}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, v / Math.max(1, a.operating) * 100)}%"></div></div><b>${money(v)}</b></div>`).join('')}</div>
+  <div><h3 class="viz-title">Operating expenses · ${money(a.operating)}/yr</h3>${hbars([['Taxes', d.taxes], ['Insurance', d.insurance], ['Management', a.management], ['Maintenance', a.maintenance], ['HOA & utilities', (d.hoa + d.utilities) * 12]].map(([label, value]) => ({ label, value })).sort((x, y) => y.value - x.value), { format: money, share: true, title: 'Operating expenses by category' })}
   <div class="screens">${chip('Cash invested', money(a.cash), null, 'Down payment + closing + renovation')}${chip('DSCR', a.dscr == null ? 'No loan' : a.dscr.toFixed(2) + '×', a.dscr == null ? null : a.dscr >= 1.2, 'NOI / debt service; lenders often require 1.2x+')}${chip('1% rule', pct(a.onePercent, 2), a.onePercent >= 1, 'Monthly rent / price; a quick screen, not a verdict')}${chip('Break-even occupancy', pct(a.breakEven), a.breakEven <= 85, 'Expenses + debt + reserves as a share of gross rent')}${chip('Gross rent multiplier', a.grm == null ? '—' : a.grm.toFixed(1), null, 'Price / annual gross rent')}${chip('Price / sqft', money(d.price / Math.max(1, currentProperty().sqft)), null, 'Purchase price per square foot')}</div></div></div></div>${scenarios(d, t)}${evidence(t)}`;
 }
 
@@ -166,11 +202,11 @@ function evidence(t) {
 
 function projectionTab(d, t) {
   const pr = project(t === 'BRRRR' ? brrrrAsRental(d) : d);
-  const labels = pr.rows.map(r => `Y${r.year}`);
+  const labels = pr.rows.map(r => `Year ${r.year}`);
   return `<div class="deal-stats">${tile('Internal rate of return', pct(pr.irr), `${d.holdYears}-year hold, sold at end`, true)}${tile('Equity multiple', pr.equityMultiple == null ? '—' : pr.equityMultiple.toFixed(2) + '×', 'Total cash back / cash in')}${tile('Total profit', money(pr.totalProfit), 'Cash flow + sale proceeds − cash in', false, tone(pr.totalProfit))}</div>
   ${math(`IRR solves Σ CF<sub>t</sub> ÷ (1 + r)<sup>t</sup> = 0 for t = 0…${pr.rows.length}, CF<sub>0</sub> = −${money(pr.cash)}, CF<sub>${pr.rows.length}</sub> includes ${money(pr.saleProceeds)} net sale proceeds`)}<div style="height:14px"></div>
   <div class="card"><div class="section-heading"><h2>Value, equity and debt</h2><span class="small muted">Value grows ${d.appreciation}%/yr · rent ${d.rentGrowth}%/yr · expenses ${d.expenseGrowth}%/yr</span></div>
-  ${lineChart(labels, [{ name: 'Property value', values: pr.rows.map(r => r.value), cls: 's1' }, { name: 'Equity', values: pr.rows.map(r => r.equity), cls: 's2' }, { name: 'Loan balance', values: pr.rows.map(r => r.balance), cls: 's3' }])}
+  ${areaChart(['Today', ...labels], [{ name: 'Your equity', values: [pr.rows[0].value / (1 + d.appreciation / 100) - (pr.rows[0].balance + pr.rows[0].principalPaid), ...pr.rows.map(r => r.equity)], area: true }, { name: 'Property value', values: [pr.rows[0].value / (1 + d.appreciation / 100), ...pr.rows.map(r => r.value)] }, { name: 'Loan balance', values: [pr.rows[0].balance + pr.rows[0].principalPaid, ...pr.rows.map(r => r.balance)] }], { height: 260, format: money, title: 'Property value, equity and loan balance by year' })}
   <div class="table-wrap" style="margin-top:18px"><table class="data-table"><thead><tr><th>Year</th><th>Gross rent</th><th>NOI</th><th>Cash flow</th><th>Cumulative</th><th>Loan balance</th><th>Value</th><th>Equity</th></tr></thead><tbody>${pr.rows.map(r => `<tr><td>${r.year}</td><td>${compact(r.gross)}</td><td>${compact(r.noi)}</td><td class="${tone(r.cashflow)}">${compact(r.cashflow)}</td><td class="${tone(r.cumulative)}">${compact(r.cumulative)}</td><td>${compact(r.balance)}</td><td>${compact(r.value)}</td><td>${compact(r.equity)}</td></tr>`).join('')}</tbody></table></div>
   <p class="micro muted" style="margin-top:12px;line-height:1.8">Sale at the end of year ${pr.rows.length} nets ${money(pr.saleProceeds)} after ${d.selling}% selling costs and loan payoff. ${t === 'BRRRR' ? 'BRRRR projection assumes the refinance happens at the start and uses the cash left in the deal as the investment (minimum $1).' : ''} Before income tax and depreciation.</p></div>`;
 }

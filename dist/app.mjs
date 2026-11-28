@@ -3,7 +3,8 @@ import { withDefaults, DEFAULTS } from './finance.mjs';
 import { state, ui, persist, log, migrate, replaceState, resetToSample, startEmpty, snapshot, undo, uid, findProperty, findDeal, findContact, STAGES, DEAL_STAGES, KEY_DATES, CHECKLISTS } from './store.mjs';
 import { $, $$, E, ico, toast, modal, closeModal, download, imageToDataUrl, today, ask, EMBEDDED, isMobile } from './ui.mjs';
 import { tour, maybeShowTour } from './tour.mjs';
-import { lab, labResults, matchSummary, currentProperty, liveMetric, sectionSummary } from './lab.mjs';
+import { initCharts, enter } from './charts.mjs';
+import { lab, labResults, matchSummary, currentProperty, liveMetric, sectionSummary, sliderFmt, sliderPct } from './lab.mjs';
 import { overview, opportunities, pipeline, tasks, compare, portfolio, research } from './views.mjs';
 import { clients, transactions, calculators, calcResults, dealDetail, dealForm, CALC_DEFAULTS } from './agent.mjs';
 import * as D from './dialogs.mjs';
@@ -124,6 +125,8 @@ function render() {
   $('#content').innerHTML = VIEWS[ui.view][2]();
   if (ui.view === 'lab' && ui.draft) $('#lab-results').innerHTML = labResults();
   document.title = `${label(ui.view)} · Keyline`;
+  const pageKey = ui.view === 'lab' ? `lab/${ui.selected}` : ui.view;
+  if (pageKey !== render.lastPage) { render.lastPage = pageKey; enter($('#content')); }
 }
 
 function refreshLab() {
@@ -131,6 +134,12 @@ function refreshLab() {
   $('#match-summary').innerHTML = matchSummary(currentProperty());
   const bar = $('#savebar');
   if (bar) { bar.classList.toggle('show', ui.dirty); $('#savebar-metric').textContent = liveMetric(); }
+  $$('[data-slider]').forEach(r => {
+    if (r === document.activeElement) return;
+    const k = r.dataset.slider, v = ui.draft[k];
+    if (v < +r.min) r.min = v; if (v > +r.max) r.max = v;
+    r.value = v; r.style.setProperty('--p', `${sliderPct(v, +r.min, +r.max)}%`); $(`#sv-${k}`).textContent = sliderFmt(k, v);
+  });
   $$('[data-summary]').forEach(el => { const keys = [...el.closest('details').querySelectorAll('[data-assumption]')].map(i => i.dataset.assumption); el.textContent = sectionSummary(keys); });
 }
 
@@ -324,6 +333,15 @@ document.addEventListener('change', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'palette-input') return D.paletteResults(el.value);
+  if (el.dataset.slider) {
+    const k = el.dataset.slider, v = +el.value;
+    ui.draft[k] = v; ui.dirty = true;
+    el.style.setProperty('--p', `${sliderPct(v, +el.min, +el.max)}%`);
+    $(`#sv-${k}`).textContent = sliderFmt(k, v);
+    const field = $(`#a-${k}`); if (field) field.value = v;
+    refreshLab();
+    return;
+  }
   if (el.id === 'property-search') { ui.filters.query = el.value; const pos = el.selectionStart; render(); const again = $('#property-search'); again.focus(); again.setSelectionRange(pos, pos); return; }
   if (el.id === 'client-search') { ui.clientFilter.query = el.value; const pos = el.selectionStart; render(); const again = $('#client-search'); again.focus(); again.setSelectionRange(pos, pos); return; }
   if (el.dataset.calc) { if (el.value === '' || !Number.isFinite(+el.value)) return; ui.calc[ui.calcTab][el.dataset.calc] = +el.value; $('#calc-results').innerHTML = calcResults(); return; }
@@ -476,6 +494,7 @@ window.addEventListener('beforeunload', e => { if (ui.view === 'lab' && ui.dirty
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
+initCharts();
 window.addEventListener('keyline:mode', () => render());
 window.addEventListener('keyline:create', e => (e.detail === 'property' ? D.propertyForm() : D.contactForm()));
 parseHash();

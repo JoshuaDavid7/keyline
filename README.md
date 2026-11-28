@@ -22,6 +22,12 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 - Calculators: monthly payment (PITI + PMI), affordability (28/36 debt-to-income), seller net sheet, commission. Every result shows its formula.
 - Buyer matching: properties scored against a buyer's market, budget and bedrooms.
 
+**Interactive charts**
+- Commission this year: cumulative GCI against the pace needed to hit your goal, with a crosshair tooltip and a table view.
+- Deal analysis: What-if sliders (price, rent, rate, down payment; renovation, ARV, refinance LTV or months to sell for BRRRR and flips) that update every result live; "Where each rent dollar goes" segmented bar; expense bars; 10-year value, equity and debt chart.
+- Stat tiles with count-up values, sparklines and ahead/behind indicators; tap or hover any bar, segment or point for exact values (keyboard arrows work too).
+- Chart colors are validated for colorblind safety in light and dark themes.
+
 **Role-aware workspace**
 - The first-run tour asks "Agent, investor or both?" and arranges navigation and the dashboard around the answer (changeable in Settings).
 - Light and dark themes (follows the system or set manually).
