@@ -1,6 +1,6 @@
 # Keyline
 
-A research-informed real estate workspace prototype for agents and investors. Working name; no trademark clearance has been performed.
+A real estate investment workspace for agents and investors: underwrite deals, run the pipeline and track the portfolio. Working name; no trademark clearance has been performed.
 
 ## Run locally
 
@@ -15,22 +15,52 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 
 ## What works
 
-- Property search, market/strategy filters, shortlist and sorting.
-- Create property records and link a person.
-- Rental analysis with financing, operating expenses, CapEx reserves and scenario comparisons.
-- Flip project-profit analysis with explicit holding costs and scenario comparisons.
-- Stage updates, notes, next actions and contact criteria.
-- Downloadable text investment briefs, CSV exports, research summary and JSON backup export.
-- Persistence in localStorage for the same browser and origin.
-- A sourced review of twelve agent and investor products and phased development roadmap.
+**Underwriting (Deal lab)**
+- Three strategies on one property record: Buy & hold, BRRRR and Fix & flip.
+- Live results as you type, with Summary, Projection, Sensitivity, Offer calculator and Comps tabs.
+- Rentals: cash flow, cash-on-cash, cap rate, DSCR, 1% rule, break-even occupancy, GRM, price/sqft.
+- Long-term projection: appreciation, rent and expense growth, loan amortization, sale at the end of the hold, IRR, equity multiple and total profit, with a chart and year-by-year table.
+- BRRRR: cash-out refinance at a chosen LTV, purchase-loan payoff, cash left in the deal, share of capital recovered, cash flow and DSCR after the refinance.
+- Flips: optional interest-only (hard money) loan with points and lender-funded renovation, return on cash and annualized return, 70% rule.
+- Sensitivity grid (price × rent or ARV), downside/base/upside scenarios.
+- Max-offer solver: highest price that still meets a target cash-on-cash, cash flow, cap rate, flip profit or flip return.
+- Comparable sales: median $/sqft and a suggested after-repair value you can apply in one click.
+
+**Workflow**
+- Dashboard with pipeline and cash-flow charts, dated next actions and an activity feed.
+- Drag-and-drop pipeline (stage dropdowns remain for keyboard users). Moving a deal to Closed adds it to the portfolio.
+- Next actions with due dates, overdue/today/upcoming groups and quick-date buttons.
+- Side-by-side comparison of up to four properties, best value per row highlighted.
+- Portfolio: value, amortized loan balance, equity, and recorded actual cash flow versus the original forecast.
+- People with buying criteria and a match score against every active deal; email draft links (`mailto:`, nothing is sent automatically).
+- Edit, duplicate and delete properties (delete has Undo), photo upload (resized and stored with the property).
+
+**Data and polish**
+- Printable one-page decision brief (print or save as PDF), plain-text brief, CSV export.
+- JSON backup **and restore**, load sample data or start empty (with Undo). Older v1 browser data is migrated automatically.
+- Quick find / command palette (⌘K or Ctrl+K), shortcuts: `/` search, `n` new property, `t` new action, ⌘S save assumptions.
+- Installable as an app and works offline (web app manifest + service worker).
+- Responsive down to phone width.
+
+## Code layout
+
+| File | Purpose |
+| --- | --- |
+| `dist/finance.mjs` | Pure calculation engine (tested) |
+| `dist/store.mjs` | State, localStorage persistence, migration, backup validation, undo |
+| `dist/seed.mjs` | Fictional sample workspace |
+| `dist/ui.mjs` | Formatting, icons, toasts, dialogs, SVG charts |
+| `dist/lab.mjs` | Deal lab |
+| `dist/views.mjs` | Overview, opportunities, pipeline, tasks, compare, portfolio, people, research |
+| `dist/dialogs.mjs` | Forms, printable brief, command palette, exports |
+| `dist/app.mjs` | Shell, routing and event handling |
+| `dist/sw.js`, `dist/manifest.webmanifest` | Offline support and install |
 
 ## Boundaries
 
-Seed properties, addresses, people and figures are fictional. Photographs are illustrative stock imagery. No MLS, bank, CRM, communications, rent-estimate, AI or other data service is connected. Hosted access is private, but application records are browser-local; there is no shared database, application account model or team collaboration. Backup exports are downloadable data files; a restore/import UI has not yet been implemented. Browser storage can be cleared by the browser and does not synchronize between localhost and the hosted site.
+Seed properties, addresses, people and figures are fictional. Photographs are illustrative stock imagery. No MLS, bank, CRM, communications, rent-estimate, AI or other data service is connected. Records are stored in the browser (localStorage) on one device; there are no accounts, shared database or team collaboration yet. Export backups regularly; browser storage can be cleared by the browser and does not sync between devices or between localhost and a hosted copy.
 
-Rental results are before income tax, exclude appreciation and use a fully amortizing fixed-rate loan. Management applies to rent after vacancy; maintenance and reserve percentages apply to scheduled rent. NOI excludes debt service, capital reserves and initial renovation. Cash flow subtracts debt and reserves. Initial invested cash includes down payment, closing and initial renovation. No lease-up timeline or future rent growth is modeled.
-
-Flip results are total project profit and profit divided by sale price, not leveraged equity ROI or IRR. Enter all financing and carry expenses in monthly holding costs; the flip calculator does not apply a separate loan model.
+All results are before income tax and depreciation. Rental management applies to rent after vacancy; maintenance and CapEx reserve apply to scheduled rent. NOI excludes debt service, reserves and initial renovation. Initial invested cash includes down payment, closing and initial renovation. Projections start the property value at the after-repair value and sell at the end of the hold with the entered selling costs. BRRRR counts purchase-loan payments made before the refinance as cash in. Flip loans are interest-only with points paid at closing; carry costs should exclude loan interest when a loan is entered. The offer solver holds every other dollar input (closing, taxes) fixed as price changes.
 
 ## Design and assets
 
