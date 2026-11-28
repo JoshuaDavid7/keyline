@@ -1,16 +1,16 @@
 // Keyline app shell: routing, rendering and event handling.
 import { withDefaults, DEFAULTS } from './finance.mjs';
 import { state, ui, persist, log, migrate, replaceState, resetToSample, startEmpty, snapshot, undo, uid, findProperty, findDeal, findContact, STAGES, DEAL_STAGES, KEY_DATES, CHECKLISTS } from './store.mjs';
-import { $, $$, E, ico, toast, closeModal, download, imageToDataUrl, today, ask, EMBEDDED } from './ui.mjs';
+import { $, $$, E, ico, toast, modal, closeModal, download, imageToDataUrl, today, ask, EMBEDDED, isMobile } from './ui.mjs';
 import { tour, maybeShowTour } from './tour.mjs';
-import { lab, labResults, matchSummary, currentProperty } from './lab.mjs';
+import { lab, labResults, matchSummary, currentProperty, liveMetric, sectionSummary } from './lab.mjs';
 import { overview, opportunities, pipeline, tasks, compare, portfolio, research } from './views.mjs';
 import { clients, transactions, calculators, calcResults, dealDetail, dealForm, CALC_DEFAULTS } from './agent.mjs';
 import * as D from './dialogs.mjs';
 
 const VIEWS = {
-  overview: ['Overview', 'grid', overview], tasks: ['Next actions', 'tasks', tasks],
-  contacts: ['Clients', 'people', clients], transactions: ['Transactions', 'key', transactions],
+  overview: ['Overview', 'home', overview], tasks: ['Next actions', 'tasks', tasks],
+  contacts: ['Clients', 'people', clients], transactions: ['Transactions', 'doc', transactions],
   opportunities: ['Properties', 'building', opportunities], lab: ['Deal analysis', 'flask', lab],
   pipeline: ['Acquisitions', 'pipeline', pipeline], compare: ['Compare', 'compare', compare], portfolio: ['Portfolio', 'wallet', portfolio],
   calculators: ['Calculators', 'chart', calculators], research: ['Product research', 'book', research],
@@ -22,12 +22,37 @@ const NAV = {
   both: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Investing', ['opportunities', 'lab', 'pipeline', 'compare', 'portfolio']], ['Tools', ['calculators']]],
 };
 const label = v => (v === 'contacts' && state.settings.mode === 'investor' ? 'Contacts' : VIEWS[v][0]);
+/** Phone bottom tab bar: four primary destinations per mode, everything else under More. */
+const TABS = { agent: ['overview', 'contacts', 'transactions', 'tasks'], investor: ['overview', 'opportunities', 'lab', 'tasks'], both: ['overview', 'contacts', 'transactions', 'opportunities'] };
+const SHORT = { overview: 'Home', contacts: 'Clients', transactions: 'Deals', tasks: 'Tasks', opportunities: 'Properties', lab: 'Analyze' };
+const BRAND = '<svg class="brandmark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V12L16 5l11 7v14M12 26V15l8-5M20 26v-9"/></svg>';
+
+function tabbar(counts) {
+  const tabs = TABS[state.settings.mode];
+  const inMore = !tabs.includes(ui.view);
+  return `<nav class="tabbar" aria-label="Primary">${tabs.map(v => `<button data-action="nav" data-view="${v}" class="${ui.view === v ? 'active' : ''}" ${ui.view === v ? 'aria-current="page"' : ''}>${ico(VIEWS[v][1])}<span>${v === 'contacts' && state.settings.mode === 'investor' ? 'Contacts' : SHORT[v]}</span>${v === 'tasks' && counts.overdue ? `<i class="badge">${counts.overdue}</i>` : ''}</button>`).join('')}
+  <button data-action="more" class="${inMore ? 'active' : ''}">${ico('dots')}<span>More</span></button></nav>`;
+}
+
+function moreSheet() {
+  const tabs = TABS[state.settings.mode];
+  const rest = NAV[state.settings.mode].map(([title, items]) => [title || 'Shortcuts', items.filter(v => !tabs.includes(v))]).filter(([, items]) => items.length);
+  modal('More', `<div class="sheet-list">${rest.map(([title, items]) => `<div class="sheet-group"><div class="sheet-label">${title}</div>${items.map(v => `<button class="sheet-row ${ui.view === v ? 'on' : ''}" data-action="nav" data-view="${v}">${ico(VIEWS[v][1])}<span>${label(v)}</span>${ico('arrow')}</button>`).join('')}</div>`).join('')}
+  <div class="sheet-group"><div class="sheet-label">App & data</div><button class="sheet-row" data-action="settings">${ico('gear')}<span>Settings & data</span>${ico('arrow')}</button><button class="sheet-row" data-action="tour">${ico('spark')}<span>Product tour</span>${ico('arrow')}</button><button class="sheet-row" data-action="backup">${ico('download')}<span>Export backup</span>${ico('arrow')}</button></div></div>`);
+}
+
+function createSheet() {
+  const agent = state.settings.mode !== 'investor';
+  const items = [...(agent ? [['new-contact', 'people', 'Client', 'Buyer, seller, investor or partner'], ['new-deal', 'doc', 'Transaction', 'Listing or buyer deal with key dates']] : [['new-contact', 'people', 'Contact', 'Investor, agent, lender or partner']]),
+    ['new-property', 'building', 'Property', 'Analyze as a rental, BRRRR or flip'], ['new-task', 'tasks', 'Next action', 'A to-do with a due date']];
+  modal('Create', `<div class="sheet-list"><div class="sheet-group">${items.map(([a, i, t, d]) => `<button class="sheet-row tall" data-action="${a}">${ico(i)}<span><b>${t}</b><small>${d}</small></span>${ico('arrow')}</button>`).join('')}</div></div>`);
+}
 
 Object.assign(ui, {
   view: 'overview', selected: state.properties[0]?.id, draft: null, labType: 'Rental', labTab: 'summary', dirty: false,
   filters: { strategy: 'All', city: 'All markets', stage: 'All stages', sort: 'recent', query: '', saved: false },
   taskFilter: 'open', researchFilter: 'All', compare: [],
-  clientFilter: { group: 'All', stage: 'All stages', query: '' }, calcTab: 'payment', calc: structuredClone(CALC_DEFAULTS), newMenu: false,
+  clientFilter: { group: 'All', stage: 'All stages', query: '' }, openSections: new Set(), dealStage: '', acqStage: '', calcTab: 'payment', calc: structuredClone(CALC_DEFAULTS), newMenu: false,
   offerTargets: { coc: 8, cashflow: 200, cap: 7, flipProfit: 30000, flipRoi: 20, brrrrCashflow: 150 },
 });
 
@@ -71,17 +96,18 @@ function nav(to, id) {
 
 function shell() {
   const open = state.tasks.filter(t => !t.done).length;
-  const counts = { tasks: open, contacts: state.contacts.length, transactions: state.deals.filter(d => !['Closed', 'Lost'].includes(d.stage)).length, opportunities: state.properties.length, compare: ui.compare.length };
+  const overdue = state.tasks.filter(t => !t.done && t.due && t.due < today()).length;
+  const counts = { overdue, tasks: open, contacts: state.contacts.length, transactions: state.deals.filter(d => !['Closed', 'Lost'].includes(d.stage)).length, opportunities: state.properties.length, compare: ui.compare.length };
   const navItem = v => `<button data-action="nav" data-view="${v}" class="${ui.view === v ? 'active' : ''}" ${ui.view === v ? 'aria-current="page"' : ''}>${ico(VIEWS[v][1])}<span>${label(v)}</span>${counts[v] ? `<span class="nav-count">${counts[v]}</span>` : ''}</button>`;
   return `<aside class="sidebar" aria-label="Main navigation"><div class="brand"><svg class="brandmark" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 26V12L16 5l11 7v14M12 26V15l8-5M20 26v-9"/></svg><span>keyline</span></div>
   <button class="workspace" data-action="settings" title="Workspace settings"><span class="workspace-avatar">${E((state.settings.workspace[0] || 'K').toUpperCase())}</span><span class="workspace-text"><strong>${E(state.settings.workspace)}</strong><small>${{ agent: 'Agent workspace', investor: 'Investor workspace', both: 'Agent + investor' }[state.settings.mode]}</small></span>${ico('gear')}</button>
   <nav class="nav">${NAV[state.settings.mode].map(([title, items]) => `${title ? `<div class="nav-label">${title}</div>` : ''}${items.map(navItem).join('')}`).join('')}</nav>
   <div class="sidebar-bottom"><button class="sidebar-link" data-action="tour">${ico('spark')}Product tour</button><button class="sidebar-link" data-action="settings">${ico('gear')}Settings & data</button><div class="profile"><span class="avatar">${E((state.settings.owner || 'Y')[0].toUpperCase())}</span><div><strong>${E(state.settings.owner)}</strong><small>${ui.storageUnavailable ? 'Storage unavailable' : 'Saved on this device'}</small></div></div></div></aside>
-  <main class="main"><header class="topbar"><button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation">${ico('menu')}</button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span class="sep">/</span><b>${label(ui.view)}</b></div>
+  <main class="main"><header class="topbar"><button class="m-brand" data-action="nav" data-view="overview" aria-label="Keyline home">${BRAND}<span>keyline</span></button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span class="sep">/</span><b>${label(ui.view)}</b></div>
   <button class="search-box" data-action="palette" aria-label="Search everything">${ico('search')}<span>Search clients, deals, properties…</span><kbd>⌘K</kbd></button>
-  <div class="top-actions"><button class="icon-button" data-action="backup" aria-label="Export workspace backup" title="Export backup">${ico('download')}</button><div class="new-menu"><button class="button primary" data-action="toggle-new" aria-haspopup="menu" aria-expanded="${ui.newMenu}">${ico('plus')}<span>New</span></button>${ui.newMenu ? `<div class="menu" role="menu">${state.settings.mode !== 'investor' ? `<button role="menuitem" data-action="new-contact">${ico('people')}Client<kbd>C</kbd></button><button role="menuitem" data-action="new-deal">${ico('key')}Transaction<kbd>D</kbd></button>` : `<button role="menuitem" data-action="new-contact">${ico('people')}Contact<kbd>C</kbd></button>`}<button role="menuitem" data-action="new-property">${ico('building')}Property<kbd>N</kbd></button><button role="menuitem" data-action="new-task">${ico('tasks')}Next action<kbd>T</kbd></button></div>` : ''}</div></div></header>
-  ${ui.isSample ? `<div class="sample-banner"><span class="dot-live"></span>Sample workspace with fictional data. <button class="link-quiet" data-action="reset-empty">Start fresh</button><span class="muted">or</span><button class="link-quiet" data-action="dismiss-sample">keep the examples</button></div>` : ''}
-  <div class="content" id="content"></div></main>`;
+  <div class="top-actions"><button class="icon-button m-only round" data-action="palette" aria-label="Search">${ico('search')}</button><button class="icon-button d-only" data-action="backup" aria-label="Export workspace backup" title="Export backup">${ico('download')}</button><div class="new-menu"><button class="button primary" data-action="toggle-new" aria-haspopup="menu" aria-expanded="${ui.newMenu}">${ico('plus')}<span>New</span></button>${ui.newMenu ? `<div class="menu" role="menu">${state.settings.mode !== 'investor' ? `<button role="menuitem" data-action="new-contact">${ico('people')}Client<kbd>C</kbd></button><button role="menuitem" data-action="new-deal">${ico('doc')}Transaction<kbd>D</kbd></button>` : `<button role="menuitem" data-action="new-contact">${ico('people')}Contact<kbd>C</kbd></button>`}<button role="menuitem" data-action="new-property">${ico('building')}Property<kbd>N</kbd></button><button role="menuitem" data-action="new-task">${ico('tasks')}Next action<kbd>T</kbd></button></div>` : ''}</div></div></header>
+  ${ui.isSample ? `<div class="sample-banner"><span class="dot-live"></span><span>Sample data<span class="d-inline"> · fictional clients and properties</span></span><button class="link-quiet" data-action="reset-empty">Start fresh</button><button class="link-quiet d-inline" data-action="dismiss-sample">Keep examples</button><button class="icon-button m-only sm" data-action="dismiss-sample" aria-label="Hide sample notice">${ico('close')}</button></div>` : ''}
+  <div class="content" id="content"></div></main>${tabbar(counts)}`;
 }
 
 function applyTheme() {
@@ -103,6 +129,9 @@ function render() {
 function refreshLab() {
   $('#lab-results').innerHTML = labResults();
   $('#match-summary').innerHTML = matchSummary(currentProperty());
+  const bar = $('#savebar');
+  if (bar) { bar.classList.toggle('show', ui.dirty); $('#savebar-metric').textContent = liveMetric(); }
+  $$('[data-summary]').forEach(el => { const keys = [...el.closest('details').querySelectorAll('[data-assumption]')].map(i => i.dataset.assumption); el.textContent = sectionSummary(keys); });
 }
 
 function saveAnalysis() {
@@ -177,7 +206,7 @@ function setStage(p, stage) {
 
 // ---------- Click actions ----------
 const ACTIONS = {
-  nav: el => nav(el.dataset.view),
+  nav: el => { closeModal(); nav(el.dataset.view); },
   menu: () => $('.sidebar').classList.toggle('open'),
   deal: el => { closeModal(); nav('lab', el.dataset.id); },
   'modal-deal': el => { closeModal(); nav('lab', el.dataset.id); },
@@ -217,7 +246,8 @@ const ACTIONS = {
   'edit-actuals': el => D.actualsForm(el.dataset.id),
   'clear-compare': () => { ui.compare = []; render(); },
   settings: () => D.settingsDialog(),
-  'toggle-new': () => { ui.newMenu = !ui.newMenu; render(); },
+  'toggle-new': () => { if (isMobile()) return createSheet(); ui.newMenu = !ui.newMenu; render(); },
+  more: () => moreSheet(),
   'client-group': el => { ui.clientFilter.group = el.dataset.value; render(); },
   'client-stage': el => { ui.clientFilter.stage = ui.clientFilter.stage === el.dataset.value ? 'All stages' : el.dataset.value; render(); },
   'log-contact': el => { const c = findContact(el.dataset.id); c.lastContact = today(); log(`Contacted ${c.name}`); save(`Logged contact with ${c.name}.`); render(); },
@@ -226,6 +256,8 @@ const ACTIONS = {
   'open-deal': el => dealDetail(el.dataset.id),
   'delete-deal': async el => { const d = findDeal(el.dataset.id); if (!(await ask(`${d.name} and its checklist will be removed. You can undo right after.`, { title: 'Delete this transaction?', confirm: 'Delete', danger: true }))) return; snapshot('Deleted transaction'); state.deals = state.deals.filter(x => x.id !== d.id); state.tasks = state.tasks.filter(t => t.deal !== d.id); log(`Deleted ${d.name}`); save(); closeModal(); render(); toast(`${d.name} deleted.`, { label: 'Undo', action: 'undo' }); },
   'new-task-deal': el => { const d = findDeal(el.dataset.id); D.taskForm(undefined, { deal: d.id, contact: d.client, property: d.property }); },
+  'deal-stage-tab': el => { ui.dealStage = el.dataset.value; render(); },
+  'acq-stage-tab': el => { ui.acqStage = el.dataset.value; render(); },
   'show-closed': () => { ui.showAllClosed = !ui.showAllClosed; render(); },
   'calc-tab': el => { ui.calcTab = el.dataset.value; render(); },
   'calc-reset': () => { ui.calc[ui.calcTab] = structuredClone(CALC_DEFAULTS[ui.calcTab]); render(); },
@@ -433,6 +465,11 @@ document.addEventListener('drop', e => {
   const p = findProperty(e.dataTransfer.getData('text/plain'));
   if (p) { setStage(p, col.dataset.stage); render(); }
 });
+
+document.addEventListener('toggle', e => {
+  const sec = e.target.dataset?.section;
+  if (sec && isMobile()) { if (e.target.open) ui.openSections.add(sec); else ui.openSections.delete(sec); }
+}, true);
 
 window.addEventListener('hashchange', () => { const [v, id] = location.hash.slice(1).split('/'); if (VIEWS[v] && (v !== ui.view || (id && id !== ui.selected))) nav(v, id); });
 window.addEventListener('beforeunload', e => { if (ui.view === 'lab' && ui.dirty) e.preventDefault(); });

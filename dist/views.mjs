@@ -53,7 +53,7 @@ export function overview() {
   const investing = `<div class="kpis">${stat('Active opportunities', active.length, `${compact(pipelineValue)} in purchase prices`, 'building')}${stat('Portfolio equity', compact(port.equity), `${port.count} owned · ${compact(port.value)} value`, 'wallet')}${stat('Portfolio cash flow', money(port.monthly) + '<small>/mo</small>', `Forecast ${money(port.forecast)}/mo`, 'chart')}${stat('Saved properties', state.properties.filter(p => p.saved).length, 'On your shortlist', 'bookmark')}</div>
     <div class="split"><div class="card"><div class="section-heading"><h2>Acquisitions by stage</h2><button class="text-button" data-action="nav" data-view="pipeline">Open</button></div>${barChart(byStage)}</div>
     <div class="card"><div class="section-heading"><h2>Cash flow leaders</h2><span class="micro muted">Monthly · active rentals</span></div>${barChart(ranked.map(x => ({ label: x.p.address.split(' ').slice(1).join(' ') || x.p.address, value: x.h.primary })), { format: money })}</div></div>`;
-  return `<div class="page-heading"><div><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p>${summary}${overdue ? ` · <b class="negative">${overdue} overdue</b>` : ''}</p></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
+  return `<div class="page-heading"><div><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p class="keep">${summary}${overdue ? ` · <b class="negative">${overdue} overdue</b>` : ''}</p></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
   <div class="overview-grid"><section class="overview-main">
     ${mode !== 'investor' ? `${mode === 'both' ? '<h2 class="band-title">Clients & deals</h2>' : ''}${agentOverview()}` : ''}
     ${mode !== 'agent' ? `${mode === 'both' ? '<h2 class="band-title">Investing</h2>' : ''}${investing}` : ''}
@@ -85,7 +85,12 @@ export function opportunities() {
 
 export function pipeline() {
   return `<div class="page-heading"><div><h1>Acquisitions</h1><p>Investment properties from first look to closing. Drag a card to change its stage.</p></div><button class="button" data-action="export-csv">${ico('download')}Export</button></div>
-  <div class="pipeline">${STAGES.map(s => {
+  ${(() => { if (!STAGES.includes(ui.acqStage)) ui.acqStage = STAGES.find(s => state.properties.some(p => p.stage === s)) || STAGES[0];
+    const ps = state.properties.filter(p => p.stage === ui.acqStage);
+    return `<div class="m-only"><div class="chips" role="tablist">${STAGES.map(s => `<button role="tab" class="chip ${ui.acqStage === s ? 'on' : ''}" data-action="acq-stage-tab" data-value="${s}">${s}<span>${state.properties.filter(p => p.stage === s).length}</span></button>`).join('')}</div>
+    <div class="m-stage-total"><span>${ps.length} ${ps.length === 1 ? 'property' : 'properties'}</span><b class="mono">${compact(ps.reduce((n, p) => n + p.assumptions.price, 0))}</b></div>
+    <div class="m-list">${ps.map(p => { const h = headline(p); return `<button class="m-row" data-action="deal" data-id="${p.id}"><img class="m-thumb" src="${photoSrc(p)}" alt=""><span class="m-row-main"><b>${E(p.address)}</b><small>${E(p.city)} · ${E(strategyName(p.strategy))}</small></span><span class="m-row-side"><b class="mono">${compact(p.assumptions.price)}</b><small class="${tone(h.primary)}">${money(h.primary)}${p.strategy === 'Flip' ? '' : '/mo'}</small></span></button>`; }).join('') || '<p class="empty-cell">No properties in this stage.</p>'}</div></div>`; })()}
+  <div class="pipeline d-only">${STAGES.map(s => {
     const ps = state.properties.filter(p => p.stage === s);
     return `<section class="column" data-stage="${s}"><div class="column-head">${s}<span>${ps.length}</span></div><div class="column-total">${compact(ps.reduce((n, p) => n + p.assumptions.price, 0))}</div>${ps.map(p => {
       const c = findContact(p.contact), h = headline(p), tasks = state.tasks.filter(t => t.property === p.id && !t.done);
