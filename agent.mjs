@@ -65,12 +65,14 @@ export function clients() {
   const list = state.contacts.filter(c => groups[f.group](c) && (f.stage === 'All stages' || c.stage === f.stage) && `${c.name} ${c.email} ${c.market} ${c.note} ${c.source}`.toLowerCase().includes(q))
     .sort((a, b) => CLIENT_STAGES.indexOf(a.stage) - CLIENT_STAGES.indexOf(b.stage) || a.name.localeCompare(b.name));
   const stale = staleClients().length;
-  return `<div class="page-heading"><div><h1>Clients & contacts</h1><p>${state.contacts.length} people · ${state.contacts.filter(c => c.stage === 'Active client').length} active clients${stale ? ` · <b class="warn-text">${stale} due for follow-up</b>` : ''}</p></div><button class="button primary" data-action="new-contact">${ico('plus')}Add client</button></div>
+  return `<div class="page-heading"><div><h1>Clients & contacts</h1><p class="keep">${state.contacts.length} people · ${state.contacts.filter(c => c.stage === 'Active client').length} active clients${stale ? ` · <b class="warn-text">${stale} due for follow-up</b>` : ''}</p></div><button class="button primary" data-action="new-contact">${ico('plus')}Add client</button></div>
   <div class="funnel">${CLIENT_STAGES.map(s => { const n = state.contacts.filter(c => c.stage === s).length; return `<button class="funnel-step ${f.stage === s ? 'on' : ''}" data-action="client-stage" data-value="${s}"><span>${s}</span><b>${n}</b></button>`; }).join('')}</div>
   <div class="toolbar"><div class="filters">${Object.keys(groups).map(g => `<button class="filter ${f.group === g ? 'active' : ''}" data-action="client-group" data-value="${g}">${g}</button>`).join('')}</div>
   <label class="inline-search">${ico('search')}<input id="client-search" placeholder="Search name, email, market…" value="${E(f.query)}" aria-label="Search clients"></label>
   ${f.stage !== 'All stages' ? `<button class="text-button" data-action="client-stage" data-value="All stages">Clear stage filter</button>` : ''}<span class="result-count">${list.length} shown</span></div>
-  <div class="table-wrap"><table class="data-table crm"><thead><tr><th>Name</th><th>Type</th><th>Stage</th><th class="num">Budget</th><th>Market</th><th>Source</th><th class="num">Last contact</th><th class="num">Deals</th><th></th></tr></thead><tbody>
+  <div class="m-list m-only">${list.map(c => { const n = c.lastContact ? -daysFrom(c.lastContact) : null; const due = staleClients().includes(c);
+    return `<button class="m-row" data-action="edit-contact" data-id="${c.id}"><span class="avatar">${E(initials(c.name))}</span><span class="m-row-main"><b>${E(c.name)}</b><small>${E(c.type)}${c.market ? ' · ' + E(c.market) : ''}${c.preapproved ? ' · ' + compact(c.preapproved) + ' pre-approved' : c.budget ? ' · ' + compact(c.budget) : ''}</small></span><span class="m-row-side">${stagePill(c.stage)}<small class="${due ? 'warn-text' : ''}">${due ? '● ' : ''}${n == null ? 'Never contacted' : rel(-n)}</small></span></button>`; }).join('') || '<p class="empty-cell">No people match these filters.</p>'}</div>
+  <div class="table-wrap d-only"><table class="data-table crm"><thead><tr><th>Name</th><th>Type</th><th>Stage</th><th class="num">Budget</th><th>Market</th><th>Source</th><th class="num">Last contact</th><th class="num">Deals</th><th></th></tr></thead><tbody>
   ${list.map(c => { const n = c.lastContact ? -daysFrom(c.lastContact) : null; const deals = state.deals.filter(d => d.client === c.id).length + state.properties.filter(p => p.contact === c.id).length; const due = staleClients().includes(c);
     return `<tr class="row-link" data-action="edit-contact" data-id="${c.id}"><td><div class="who"><span class="avatar sm">${E(initials(c.name))}</span><div><b>${E(c.name)}</b><small>${E(c.email || c.phone || '—')}</small></div></div></td><td>${E(c.type)}</td><td>${stagePill(c.stage)}</td><td class="num">${c.preapproved ? `${compact(c.preapproved)}<small>pre-approved</small>` : c.budget ? compact(c.budget) : '—'}</td><td>${E(c.market || '—')}</td><td>${E(c.source || '—')}</td><td class="num ${due ? 'warn-text' : ''}">${n == null ? 'Never' : rel(-n)}</td><td class="num">${deals || '—'}</td><td class="row-actions"><button class="button small ghost" data-action="log-contact" data-id="${c.id}" title="Mark contacted today">${ico('check')}Contacted</button></td></tr>`; }).join('') || `<tr><td colspan="9" class="empty-cell">No people match these filters.</td></tr>`}
   </tbody></table></div>`;
@@ -85,11 +87,22 @@ export function transactions() {
   return `<div class="page-heading"><div><h1>Transactions</h1><p>Every listing and buyer deal from first conversation to closing, with dates, checklist and commission.</p></div><button class="button primary" data-action="new-deal">${ico('plus')}New transaction</button></div>
   <div class="kpis">${kpi('Closed GCI · ' + today().slice(0, 4), money(t.closedGci), `${t.closedYtd.length} closings · ${compact(t.volume)} volume`, goal ? Math.min(100, t.closedGci / goal * 100) : null, goal ? `${pct(t.closedGci / goal * 100, 0)} of ${compact(goal)} goal` : '')}
   ${kpi('Pending GCI', money(t.pendingGci), `${t.pending.length} under contract`)}${kpi('Active pipeline GCI', money(t.activeGci + t.prospectGci), `${t.active.length} active · ${t.prospects.length} prospects`)}${kpi('Closing in 30 days', String(t.in30.length), t.in30.length ? t.in30.map(d => E(d.name)).join(', ') : 'None scheduled')}</div>
-  <div class="board">${visible.map(s => { let ds = state.deals.filter(d => d.stage === s); const all = ds.length;
+  ${mobileDeals(visible)}
+  <div class="board d-only">${visible.map(s => { let ds = state.deals.filter(d => d.stage === s); const all = ds.length;
     if (s === 'Closed') ds = [...ds].sort((a, b) => (b.dates.closing || '').localeCompare(a.dates.closing || '')).slice(0, ui.showAllClosed ? Infinity : 5);
     return `<section class="column" data-deal-stage="${s}"><div class="column-head">${s}<span>${all}</span></div><div class="column-total">${money(state.deals.filter(d => d.stage === s).reduce((n, d) => n + gci(d), 0))} GCI</div>${ds.map(dealCard).join('') || '<p class="column-empty">Drop a transaction here</p>'}${all > ds.length ? `<button class="text-button" data-action="show-closed">Show ${all - ds.length} more</button>` : s === 'Closed' && ui.showAllClosed && all > 5 ? `<button class="text-button" data-action="show-closed">Show fewer</button>` : ''}</section>`; }).join('')}</div>
   ${lost ? `<p class="micro muted" style="margin-top:10px">${lost} lost ${lost === 1 ? 'transaction is' : 'transactions are'} hidden from the board.</p>` : ''}
   <p class="footnote">GCI (gross commission income) = price × commission rate − referral fee. Net to you = GCI × your split − transaction fee. Listings without an accepted price use the list price.</p>`;
+}
+
+/** Phone: one stage at a time, chosen with scrollable chips, instead of side-scrolling columns. */
+function mobileDeals(stages) {
+  if (!stages.includes(ui.dealStage)) ui.dealStage = state.deals.some(d => d.stage === 'Under contract') ? 'Under contract' : stages.find(s => state.deals.some(d => d.stage === s)) || stages[0];
+  let ds = state.deals.filter(d => d.stage === ui.dealStage);
+  if (ui.dealStage === 'Closed') ds = [...ds].sort((a, b) => (b.dates.closing || '').localeCompare(a.dates.closing || ''));
+  return `<div class="m-only"><div class="chips" role="tablist">${stages.map(s => { const n = state.deals.filter(d => d.stage === s).length; return `<button role="tab" class="chip ${ui.dealStage === s ? 'on' : ''}" aria-selected="${ui.dealStage === s}" data-action="deal-stage-tab" data-value="${s}">${s}<span>${n}</span></button>`; }).join('')}</div>
+  <div class="m-stage-total"><span>${ds.length} ${ds.length === 1 ? 'transaction' : 'transactions'}</span><b class="mono">${money(ds.reduce((n, d) => n + gci(d), 0))} GCI</b></div>
+  <div class="m-cards">${ds.map(dealCard).join('') || `<div class="empty">No transactions in ${E(ui.dealStage)}.<br><button class="button primary" style="margin-top:12px" data-action="new-deal">${ico('plus')}New transaction</button></div>`}</div></div>`;
 }
 
 function kpi(label, value, sub, progress = null, progressLabel = '') {

@@ -119,7 +119,7 @@ export function paletteItems(q) {
   q = q.toLowerCase().trim();
   const items = [
     ...state.properties.map(p => ({ label: p.address, sub: `${p.city} · ${strategyName(p.strategy)} · ${p.stage}`, icon: 'building', action: 'deal', id: p.id, hay: `${p.address} ${p.city} ${p.type} ${p.stage}` })),
-    ...state.deals.map(d => ({ label: d.name, sub: `Transaction · ${d.stage} · ${d.address}`, icon: 'key', action: 'open-deal', id: d.id, hay: `${d.name} ${d.address} ${d.stage}` })),
+    ...state.deals.map(d => ({ label: d.name, sub: `Transaction · ${d.stage} · ${d.address}`, icon: 'doc', action: 'open-deal', id: d.id, hay: `${d.name} ${d.address} ${d.stage}` })),
     ...state.contacts.map(c => ({ label: c.name, sub: `${c.type} · ${c.stage}`, icon: 'people', action: 'edit-contact', id: c.id, hay: `${c.name} ${c.role} ${c.market} ${c.email}` })),
     ...PAGES.map(([v, l]) => ({ label: `Go to ${l}`, sub: 'Page', icon: 'arrow', action: 'nav', view: v, hay: l })),
     { label: 'Add property', sub: 'Action · N', icon: 'plus', action: 'new-property', hay: 'new add property create' },

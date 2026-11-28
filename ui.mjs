@@ -39,6 +39,9 @@ Object.assign(icons, {
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   warn: '<path d="M12 3 2 20h20zM12 10v4m0 3v.5"/>',
+  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+  dots: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  doc: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13.5l2.2 2.2 4.8-4.8"/>',
 });
 export const ico = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] || icons.grid}</svg>`;
 
@@ -51,12 +54,17 @@ export function toast(message, action) {
   toast.timer = setTimeout(() => { el.classList.remove('visible'); el.style.pointerEvents = 'none'; }, action ? 7000 : 3600);
 }
 
+/** Phone layout (bottom tab bar, sheets, card lists). Matches the CSS breakpoint. */
+export const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
+
 export function modal(title, html, wide = false) {
   const d = $('#dialog');
   d.classList.toggle('wide', wide);
-  d.innerHTML = `<div class="dialog-head"><h2>${E(title)}</h2><button class="icon-button" data-action="close" aria-label="Close dialog">${ico('close')}</button></div>${html}`;
+  d.innerHTML = `<div class="sheet-handle" aria-hidden="true"></div><div class="dialog-head"><h2>${E(title)}</h2><button class="icon-button" data-action="close" aria-label="Close">${ico('close')}</button></div><div class="dialog-body">${html}</div>`;
   if (!d.open) d.showModal();
-  d.querySelector('input:not([type=hidden]),select,textarea')?.focus();
+  // On phones, don't pop the keyboard up before the person has read the sheet.
+  if (!isMobile()) d.querySelector('input:not([type=hidden]),select,textarea')?.focus();
+  else d.querySelector('.dialog-body').scrollTop = 0;
 }
 export const closeModal = () => $('#dialog').open && $('#dialog').close();
 
@@ -72,7 +80,7 @@ export function ask(message, { confirm = 'Continue', danger = false, title = 'Ar
     d.querySelectorAll('button').forEach(b => { b.onclick = () => done(b.value === 'yes'); });
     d.oncancel = e => { e.preventDefault(); done(false); };
     d.showModal();
-    d.querySelector('[value=yes]').focus();
+    if (!isMobile()) d.querySelector('[value=yes]').focus();
   });
 }
 
