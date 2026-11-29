@@ -5,7 +5,7 @@ export const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', 
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 export const money = n => (n == null || !Number.isFinite(n) ? '—' : usd.format(n));
-export const compact = n => (n == null || !Number.isFinite(n) ? '—' : (Math.abs(n) >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e3 ? `$${Math.round(n / 1e3)}K` : money(n)));
+export const compact = n => { if (n == null || !Number.isFinite(n)) return '—'; const s = n < 0 ? '-' : '', a = Math.abs(n); return a >= 1e6 ? `${s}$${(a / 1e6).toFixed(2)}M` : a >= 1e4 ? `${s}$${Math.round(a / 1e3)}K` : a >= 1e3 ? `${s}$${(a / 1e3).toFixed(1).replace(/\.0$/, '')}K` : money(n); };
 export const pct = (n, d = 1) => (n == null || !Number.isFinite(n) ? '—' : `${n.toFixed(d)}%`);
 export const count = n => new Intl.NumberFormat('en-US').format(n);
 export const initials = n => String(n || '?').split(/\s+/).map(v => v[0]).slice(0, 2).join('').toUpperCase();
@@ -39,6 +39,9 @@ Object.assign(icons, {
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   warn: '<path d="M12 3 2 20h20zM12 10v4m0 3v.5"/>',
+  phone: '<path d="M5 4h3.5l1.6 4.2-2.2 1.4a11 11 0 0 0 6.5 6.5l1.4-2.2L20 15.5V19a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 3.5 5.6 1.5 1.5 0 0 1 5 4z"/>',
+  chat: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V16h0A1.5 1.5 0 0 1 4 14.5z"/><path d="M8 9h8M8 12h5"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
   dots: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   doc: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13.5l2.2 2.2 4.8-4.8"/>',
@@ -70,7 +73,8 @@ export function modal(title, html, wide = false) {
   const d = $('#dialog');
   d.classList.toggle('wide', wide);
   // Forms and detail views open as tall sheets on phones; short menus stay compact.
-  d.classList.toggle('full', wide || /<form|class="deal-detail"/.test(html));
+  const fields = (html.match(/<(input|select|textarea)\b(?![^>]*type="(hidden|radio|checkbox)")/g) || []).length;
+  d.classList.toggle('full', wide || /class="deal-detail"/.test(html) || (/<form/.test(html) && fields > 4));
   d.innerHTML = `<div class="sheet-handle" aria-hidden="true"></div><div class="dialog-head"><h2>${E(title)}</h2><button class="icon-button" data-action="close" aria-label="Close">${ico('close')}</button></div><div class="dialog-body">${html}</div>`;
   if (isMobile()) {
     // Phones: put the sheet's buttons right under its title. A bar pinned to the bottom can be hidden

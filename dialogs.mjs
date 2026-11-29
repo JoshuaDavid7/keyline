@@ -1,11 +1,12 @@
 // Dialogs, printable brief, command palette and exports.
-import { analyze, scenario, project, brrrr, flip, wholesale, withDefaults, compValue } from './finance.mjs';
+import { analyze, scenario, project, brrrr, flip, wholesale, withDefaults, compValue, LOAN_TYPES, INCOME_TYPES } from './finance.mjs';
 import { state, ui, STAGES, findProperty, findContact, CONTACT_TYPES, CLIENT_STAGES } from './store.mjs';
 import { competitors } from './data.mjs';
 import { E, ico, money, pct, count, modal, download, fmtDate, today, EMBEDDED } from './ui.mjs';
 import { photoSrc, strategyName, FIELDS } from './lab.mjs';
 import { headline } from './views.mjs';
 import { buyerMatches } from './agent.mjs';
+import { brandHeader } from './prefs.mjs';
 
 const actions = (submit, extra = '') => `<div class="dialog-actions">${extra}<span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">${submit}</button></div>`;
 const opt = (v, cur, label = v) => `<option value="${E(v)}" ${v === cur ? 'selected' : ''}>${E(label)}</option>`;
@@ -16,6 +17,8 @@ export function propertyForm(pid) {
   modal(p ? 'Edit property' : 'Add a property', `<form id="property-form" data-id="${p ? p.id : ''}"><div class="dialog-form">
   <label class="full">Property address<input class="field" name="address" required maxlength="160" value="${E(v.address)}" placeholder="e.g. 248 Maple Grove"></label>
   <label>City, state<input class="field" name="city" required maxlength="100" value="${E(v.city)}" placeholder="e.g. Indianapolis, IN"></label>
+  <label>ZIP code<input class="field" name="zip" maxlength="10" inputmode="numeric" value="${E(v.zip || '')}" placeholder="e.g. 46220"></label>
+  ${p ? '' : `<div class="full lookup-row"><button type="button" class="button" data-action="lookup-address">${ico('search')}Look up this address</button><small class="muted">Fills in building facts plus value and rent estimates${state.settings.dataServer ? ' (uses up to 3 property-data lookups)' : ' (demo data until your data server is connected)'}.</small></div>`}
   <label>Property type<select name="type" class="select">${['Single family', 'Duplex', 'Triplex', 'Fourplex', 'Multifamily (5+)', 'Condo', 'Townhouse', 'Land', 'Commercial'].map(t => opt(t, v.type)).join('')}</select></label>
   ${p ? '' : `<label>Purchase price ($)<input class="field" type="number" min="1" max="1000000000" step="any" name="price" required></label><label>Monthly rent estimate ($)<input class="field" type="number" min="0" max="10000000" step="any" name="rent" required></label><label>Renovation budget ($)<input class="field" type="number" min="0" step="any" name="rehab" value="0" required></label><label>After-repair value ($, optional)<input class="field" type="number" min="0" step="any" name="arv" placeholder="Defaults to price + renovation"></label>`}
   <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => opt(s, v.strategy, strategyName(s))).join('')}</select></label>
@@ -29,7 +32,7 @@ export function propertyForm(pid) {
 }
 
 export function contactForm(cid) {
-  const c = findContact(cid) || { name: '', type: 'Buyer', stage: 'New lead', source: '', email: '', phone: '', market: '', budget: 0, preapproved: 0, timeline: '', minBeds: 0, strategy: 'Rental', minCoc: 6, lastContact: '', note: '' };
+  const c = findContact(cid) || { name: '', type: 'Buyer', stage: 'New lead', source: '', email: '', phone: '', market: '', budget: 0, preapproved: 0, timeline: '', minBeds: 0, strategy: 'Rental', minCoc: 6, lastContact: '', note: '', tags: [], birthday: '', buyMax: 0, buyAreas: '', buyStrategies: [] };
   const linked = cid ? state.deals.filter(d => d.client === cid) : [];
   modal(cid ? c.name : 'Add a client or contact', `<form id="contact-form" data-id="${cid || ''}"><div class="dialog-form">
   <label>Full name<input class="field" name="name" value="${E(c.name)}" maxlength="100" required></label>
@@ -45,25 +48,33 @@ export function contactForm(cid) {
   <label>Pre-approved amount ($)<input class="field" name="preapproved" type="number" value="${c.preapproved || ''}" min="0" step="any"></label>
   <label>Timeline<select class="select" name="timeline">${['', '0–3 months', '3–6 months', '6–12 months', '12+ months'].map(v => opt(v, c.timeline, v || 'Not set')).join('')}</select></label>
   <label>Minimum bedrooms<input class="field" name="minBeds" type="number" value="${c.minBeds || ''}" min="0" max="20"></label></div></fieldset>
+  <fieldset class="full sub-fields" data-for="cash"><legend>Cash buyer criteria</legend><div class="dialog-form">
+  <label>Buys up to ($)<input class="field" name="buyMax" type="number" value="${c.buyMax || ''}" min="0" step="any"></label>
+  <label>Areas they buy in<input class="field" name="buyAreas" value="${E(c.buyAreas || '')}" maxlength="200" placeholder="e.g. Indianapolis, Lawrence, 46218"></label>
+  <div class="full check-group"><span>Strategies</span>${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<label class="check-label"><input type="checkbox" name="buyStrategies" value="${s}" ${(c.buyStrategies || []).includes(s) ? 'checked' : ''}> ${strategyName(s)}</label>`).join('')}</div></div></fieldset>
+  <label>Tags<input class="field" name="tags" value="${E((c.tags || []).join(', '))}" maxlength="200" placeholder="e.g. first-time buyer, VA loan"></label>
+  <label>Birthday<input class="field" type="date" name="birthday" value="${E(c.birthday || '')}"></label>
   <fieldset class="full sub-fields" data-for="investor"><legend>Investment criteria</legend><div class="dialog-form">
   <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => opt(s, c.strategy, strategyName(s))).join('')}</select></label>
   <label>Target cash-on-cash (%)<input class="field" name="minCoc" type="number" min="0" max="1000" value="${c.minCoc}" step="any"></label></div></fieldset>
-  <label class="full">Notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(c.note)}</textarea></label></div>
+  <label class="full">Notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(c.note)}</textarea></label>
+  ${cid ? '' : `<label class="full">Follow-up plan<select class="select" name="plan"><option value="">Don't start a plan</option>${state.templates.plans.map(p => `<option value="${E(p.id)}">${E(p.name)} · ${p.steps.length} steps</option>`).join('')}</select></label>`}</div>
   ${linked.length ? `<div class="linked-deals"><h3>Transactions</h3>${linked.map(d => `<button type="button" class="client-chip" data-action="open-deal" data-id="${d.id}"><span><b>${E(d.name)}</b><small>${E(d.stage)} · ${money(d.price || d.listPrice)}</small></span></button>`).join('')}</div>` : ''}
-  <div class="dialog-actions">${cid ? `<button type="button" class="button danger-text" data-action="delete-contact" data-id="${cid}">${ico('trash')}Delete</button><button type="button" class="button" data-action="contact-matches" data-id="${cid}">Matching properties</button>` : ''}<span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">Save</button></div></form>`, true);
+  <div class="dialog-actions">${cid ? `<button type="button" class="button danger-text" data-action="delete-contact" data-id="${cid}">${ico('trash')}Delete</button>` : ''}<span style="flex:1"></span><button type="button" class="button" data-action="close">Cancel</button><button type="submit" class="button primary">Save</button></div></form>`, true);
   syncContactFields();
 }
 export function syncContactFields() {
   const t = document.getElementById('contact-type')?.value || '';
-  document.querySelectorAll('.sub-fields').forEach(f => { f.hidden = f.dataset.for === 'buyer' ? !/Buyer/.test(t) : !/Investor/.test(t); });
+  document.querySelectorAll('.sub-fields').forEach(f => { f.hidden = f.dataset.for === 'buyer' ? !/Buyer/.test(t) : f.dataset.for === 'cash' ? !/Cash buyer|Investor/.test(t) : !/Investor/.test(t); });
 }
 
 export function taskForm(tid, preset = {}) {
-  const t = state.tasks.find(x => x.id === tid) || { title: '', property: preset.deal ? (preset.property || '') : ui.selected, detail: '', due: '', deal: preset.deal || '', contact: preset.contact || '' };
-  modal(tid ? 'Edit action' : 'Create a next action', `<form id="task-form" data-id="${tid || ''}"><input type="hidden" name="deal" value="${E(t.deal || '')}"><input type="hidden" name="contact" value="${E(t.contact || '')}"><div class="dialog-form">${t.deal ? `<p class="full small muted">For transaction: <b>${E(state.deals.find(x => x.id === t.deal)?.name || '')}</b></p>` : ''}
+  const t = state.tasks.find(x => x.id === tid) || { title: '', property: preset.deal || preset.contact ? (preset.property || '') : ui.selected, detail: '', due: '', deal: preset.deal || '', contact: preset.contact || '' };
+  modal(tid ? 'Edit action' : 'Create a next action', `<form id="task-form" data-id="${tid || ''}"><input type="hidden" name="deal" value="${E(t.deal || '')}"><input type="hidden" name="contact" value="${E(t.contact || '')}"><div class="dialog-form">${t.deal ? `<p class="full small muted">For transaction: <b>${E(state.deals.find(x => x.id === t.deal)?.name || '')}</b></p>` : ''}${t.contact && !t.deal ? `<p class="full small muted">For client: <b>${E(findContact(t.contact)?.name || '')}</b></p>` : ''}
   <label class="full">Action<input class="field" name="title" required maxlength="150" value="${E(t.title)}" placeholder="e.g. Request current insurance quote"></label>
   <label>Property<select class="select" name="property"><option value="">No property</option>${state.properties.map(p => opt(p.id, t.property, p.address)).join('')}</select></label>
   <label>Due date<input class="field" type="date" name="due" value="${E(t.due)}"></label>
+  <label>Repeat<select class="select" name="repeat">${[['', 'Does not repeat'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']].map(([v, l]) => opt(v, t.repeat || '', l)).join('')}</select></label>
   <div class="full quick-dates">${[['Today', 0], ['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7]].map(([l, n]) => `<button type="button" class="filter" data-action="quick-due" data-value="${n}">${l}</button>`).join('')}</div>
   <label class="full">Details<textarea class="field" name="detail" maxlength="1000" rows="3" placeholder="What needs to be checked?">${E(t.detail)}</textarea></label></div>
   ${actions(tid ? 'Save action' : 'Create action', tid ? `<button type="button" class="button danger-text" data-action="delete-task" data-id="${tid}">${ico('trash')}Delete</button>` : '')}</form>`);
@@ -115,7 +126,7 @@ export function palette() {
   paletteResults('');
   document.getElementById('palette-input')?.focus(); // opened to type, so bring up the keyboard
 }
-const PAGES = [['overview', 'Overview'], ['contacts', 'Clients'], ['transactions', 'Transactions'], ['opportunities', 'Properties'], ['map', 'Map'], ['lab', 'Deal analysis'], ['pipeline', 'Acquisitions'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['calculators', 'Calculators']];
+const PAGES = [['overview', 'Overview'], ['contacts', 'Clients'], ['transactions', 'Transactions'], ['opportunities', 'Properties'], ['market', 'Market'], ['map', 'Map'], ['lab', 'Deal analysis'], ['pipeline', 'Acquisitions'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['calculators', 'Calculators']];
 export function paletteItems(q) {
   q = q.toLowerCase().trim();
   const items = [
@@ -166,11 +177,12 @@ export function briefHtml(pid) {
   .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}.kpis div{background:#f0f5e9;border-radius:6px;padding:9px}.kpis small{display:block;color:#66736f}.kpis b{font-size:16px}
   table{width:100%;border-collapse:collapse}td,th{padding:4px 6px;border-bottom:1px solid #eef1ec;text-align:left}td:last-child,th:last-child{text-align:right}
   .cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}.note{font-size:10px;color:#7a877d;margin-top:18px;line-height:1.6}@media print{body{padding:0}.noprint{display:none}}
+  .brief-brand{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:10px;border-bottom:2px solid #0b6e69}.brief-brand>span{font:700 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#0b6e69}.brand-head{display:flex;align-items:center;gap:10px}.brand-head img{width:44px;height:44px;object-fit:contain}.brand-mono{display:grid;place-items:center;width:40px;height:40px;border-radius:8px;background:#0b6e69;color:#fff;font:700 18px system-ui}.brand-head b{display:block;font-size:14px}.brand-head small{display:block;color:#66736f;font-size:11px}
   .noprint{position:fixed;top:12px;right:12px;background:#28654e;color:#fff;border:0;border-radius:6px;padding:9px 14px;font:600 13px system-ui;cursor:pointer}</style></head><body>
   <button class="noprint" onclick="print()">Print / Save PDF</button>
-  <div class="brand">keyline · property decision brief</div><div class="head" style="margin-top:10px"><img src="${photoSrc(p)}" alt=""><div><h1>${E(p.address)}</h1><div class="muted">${E(p.city)} · ${E(p.type)} · ${p.beds} bd · ${p.baths} ba · ${count(p.sqft)} sqft${p.year ? ' · built ' + p.year : ''}</div><div style="margin-top:6px"><b>${E(strategyName(t))}</b> · Stage: ${E(p.stage)} · Prepared ${new Date().toLocaleDateString()}${c ? ` · Contact: ${E(c.name)}` : ''}</div></div></div>
+  ${brandBlock()}<div class="head" style="margin-top:10px"><img src="${photoSrc(p)}" alt=""><div><h1>${E(p.address)}</h1><div class="muted">${E(p.city)} · ${E(p.type)} · ${p.beds} bd · ${p.baths} ba · ${count(p.sqft)} sqft${p.year ? ' · built ' + p.year : ''}</div><div style="margin-top:6px"><b>${E(strategyName(t))}</b> · Stage: ${E(p.stage)} · Prepared ${new Date().toLocaleDateString()}${c ? ` · Contact: ${E(c.name)}` : ''}</div></div></div>
   <div class="kpis">${kpis.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>
-  <div class="cols"><div><h2>Assumptions</h2><table>${used.map(([k, [label, unit]]) => `<tr><td>${label.replace(/[¹²³]/g, '')}</td><td>${unit === '$' ? money(a[k]) : `${a[k]} ${unit}`}</td></tr>`).join('')}${t === 'Flip' ? `<tr><td>Lender funds renovation</td><td>${a.flipRehabFinanced ? 'Yes' : 'No'}</td></tr>` : ''}</table></div>
+  <div class="cols"><div><h2>Assumptions</h2><table>${used.filter(([k]) => (!['ioYears', 'balloonYears'].includes(k) || (k === 'ioYears' ? a.loanType === 1 : a.loanType === 2)) && (!['adr', 'occupancy', 'cleaningFee', 'avgStay', 'platformFee', 'strMgmt', 'strSupplies', 'furnishing'].includes(k) || a.incomeType === 1)).map(([k, [label, unit]]) => `<tr><td>${label.replace(/[¹²³]/g, '')}</td><td>${unit === 'type' ? (k === 'incomeType' ? INCOME_TYPES[a.incomeType] || INCOME_TYPES[0] : LOAN_TYPES[a.loanType] || LOAN_TYPES[0]) : unit === '$' ? money(a[k]) : `${a[k]} ${unit}`}</td></tr>`).join('')}${t === 'Flip' ? `<tr><td>Lender funds renovation</td><td>${a.flipRehabFinanced ? 'Yes' : 'No'}</td></tr>` : ''}</table></div>
   <div><h2>${t === 'Wholesale' ? 'Assignment' : t === 'Flip' ? 'Profit' : 'Operating'} summary</h2><table>${t === 'Wholesale' ? `<tr><td>After-repair value</td><td>${money(a.arv)}</td></tr><tr><td>Buyer ceiling (${a.wsRule}%) − repairs</td><td>${money(ws.buyerMax)}</td></tr><tr><td>Contract price</td><td>${money(-a.price)}</td></tr><tr><td>Spread</td><td>${money(ws.spread)}</td></tr><tr><td>Assignment fee</td><td>${money(ws.fee)}</td></tr><tr><td>Your costs</td><td>${money(-a.wsCosts)}</td></tr><tr><td><b>Net to you</b></td><td><b>${money(ws.profit)}</b></td></tr>` : t === 'Flip' ? `<tr><td>Sale value</td><td>${money(a.arv)}</td></tr><tr><td>Purchase + closing</td><td>${money(-(a.price + a.closing))}</td></tr><tr><td>Renovation</td><td>${money(-a.rehab)}</td></tr><tr><td>Carry</td><td>${money(-f.holding)}</td></tr><tr><td>Loan points + interest</td><td>${money(-(f.points + f.interest))}</td></tr><tr><td>Selling costs</td><td>${money(-f.saleCosts)}</td></tr><tr><td><b>Profit</b></td><td><b>${money(f.profit)}</b></td></tr>`
     : `<tr><td>Gross rent / yr</td><td>${money(r.gross)}</td></tr><tr><td>Vacancy</td><td>${money(-r.vacancyLoss)}</td></tr><tr><td>Operating expenses</td><td>${money(-r.operating)}</td></tr><tr><td><b>NOI</b></td><td><b>${money(r.noi)}</b></td></tr><tr><td>Debt service${t === 'BRRRR' ? ' (after refi)' : ''}</td><td>${money(-(t === 'BRRRR' ? b.newDebtMonthly * 12 : r.debt))}</td></tr><tr><td>CapEx reserve</td><td>${money(-r.capex)}</td></tr><tr><td><b>Annual cash flow</b></td><td><b>${money(t === 'BRRRR' ? b.cashflow : r.cashflow)}</b></td></tr><tr><td>DSCR</td><td>${r.dscr == null ? '—' : r.dscr.toFixed(2) + '×'}</td></tr><tr><td>1% rule</td><td>${pct(r.onePercent, 2)}</td></tr>`}</table>
   <h2>Scenarios</h2><table>${sc.map(([k, v]) => `<tr><td>${k[0].toUpperCase() + k.slice(1)}</td><td>${v}${['Rental', 'BRRRR'].includes(t) ? '/mo' : ''}</td></tr>`).join('')}</table></div></div>
@@ -180,11 +192,18 @@ export function briefHtml(pid) {
   <p class="note">Figures are user-entered assumptions, not verified market data, an appraisal or investment advice. Results are before income tax and depreciation. ${p.custom ? 'User-entered property.' : 'Fictional sample property; photo is illustrative.'} Source: ${E(p.source || '—')}.</p></body></html>`;
 }
 
+function brandBlock() {
+  const b = state.settings.branding;
+  const has = b.name || b.brokerage || b.logoData || b.phone || b.email;
+  if (!has) return '<div class="brand">keyline · property decision brief</div>';
+  return `<div class="brief-brand">${brandHeader()}<span>Property decision brief</span></div>`;
+}
+
 export function briefText(pid) {
   const p = findProperty(pid), a = withDefaults(p.assumptions), r = analyze(a);
   return ['KEYLINE · PROPERTY DECISION BRIEF', p.address, p.city, `Prepared: ${new Date().toISOString()}`, '', `Strategy: ${strategyName(p.strategy)} · Stage: ${p.stage}`, '',
     `Purchase price: ${money(a.price)}`, `Monthly cash flow: ${money(r.monthly)}`, `Cash-on-cash: ${pct(r.coc)}`, `Cap rate: ${pct(r.capRate)}`, `Cash invested: ${money(r.cash)}`, `Flip profit: ${money(flip(a).profit)}`, `BRRRR cash left in deal: ${money(Math.max(0, brrrr(a).cashLeft))}`, '',
-    'ASSUMPTIONS', ...Object.entries(FIELDS).map(([k, [label, unit]]) => `${label.replace(/[¹²³]/g, '')}: ${a[k]} ${unit}`), '', `NOTES: ${p.note}`, '',
+    'ASSUMPTIONS', ...Object.entries(FIELDS).map(([k, [label, unit]]) => `${label.replace(/[¹²³]/g, '')}: ${unit === 'type' ? (k === 'incomeType' ? INCOME_TYPES[a.incomeType] || INCOME_TYPES[0] : LOAN_TYPES[a.loanType] || LOAN_TYPES[0]) : `${a[k]} ${unit}`}`), '', `NOTES: ${p.note}`, '',
     'Figures are assumptions, not verified data or advice.'].join('\n');
 }
 

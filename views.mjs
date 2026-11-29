@@ -6,6 +6,8 @@ import { E, ico, money, pct, compact, count, initials, ago, tone, today } from '
 import { columns, hbars, statTile } from './charts.mjs';
 import { photoSrc, strategyName, stageTag, taskRow, dueInfo } from './lab.mjs';
 import { agentOverview, agentTotals, upcomingDates, staleClients } from './agent.mjs';
+import { actualMonthly, plSection } from './ledger.mjs';
+import { loanTerms } from './finance.mjs';
 
 /** Headline numbers for a property under its saved strategy. */
 export function headline(p) {
@@ -67,6 +69,7 @@ export function overview() {
     followUps ? `<button class="today-chip" data-action="nav" data-view="contacts">${ico('people')}<b>${followUps}</b> ${followUps === 1 ? 'client' : 'clients'} to follow up</button>` : '',
   ].join('');
   return `<div class="page-heading greeting"><div><p class="eyebrow keep">${dayLine}</p><h1>${hello}${state.settings.owner && state.settings.owner !== 'You' ? ', ' + E(state.settings.owner.split(' ')[0]) : ''}.</h1><p class="keep">${summary}</p><div class="today-chips">${chips}</div></div><div class="button-row"><button class="button" data-action="palette">${ico('search')}<span class="hide-sm">Search</span><kbd>⌘K</kbd></button></div></div>
+  ${gettingStarted()}
   <div class="overview-grid"><section class="overview-main">
     ${mode !== 'investor' ? `${mode === 'both' ? '<h2 class="band-title">Clients & deals</h2>' : ''}${agentOverview()}` : ''}
     ${mode !== 'agent' ? `${mode === 'both' ? '<h2 class="band-title">Investing</h2>' : ''}${investing}` : ''}
@@ -75,8 +78,32 @@ export function overview() {
   <div class="card"><div class="section-heading"><h2>Activity</h2></div><div class="activity">${state.activity.slice(0, 8).map(a => `<div class="activity-row"><span class="dot"></span><div>${E(a.message)}<small>${ago(a.at)}</small></div></div>`).join('') || '<p class="micro muted">Nothing yet.</p>'}</div></div></aside></div>`;
 }
 
+/** Getting-started checklist: each step checks itself off from the workspace. */
+export function gettingStarted() {
+  const s = state.settings, agent = s.mode !== 'investor', investor = s.mode !== 'agent';
+  if (s.onboardingHidden || ui.isSample) return '';
+  const steps = [
+    ['Add your name and branding', 'Shown on presentations, reports and open-house sign-in', !!(s.branding.name || s.branding.brokerage), 'pref-open', 'profile'],
+    agent ? ['Add or import your clients', 'One at a time, or a CSV from your old CRM', state.contacts.length > 0, 'new-contact', ''] : ['Add your contacts', 'Lenders, agents, partners and buyers', state.contacts.length > 0, 'new-contact', ''],
+    agent ? ['Create a transaction', 'Deadlines fill in from the contract date', state.deals.length > 0, 'new-deal', ''] : null,
+    agent ? ['Set your commission plan', 'Split, cap and team split for accurate net income', s.commission.cap > 0 || s.commission.splitPct !== 70 || s.commission.teamPct > 0, 'pref-open', 'commission'] : null,
+    investor ? ['Analyze a property', 'Rental, BRRRR, flip or wholesale in under a minute', state.properties.length > 0, 'new-property', ''] : null,
+    ['Put Keyline on your phone', 'Works offline from your home screen', matchMedia('(display-mode: standalone)').matches, 'install-help', ''],
+  ].filter(Boolean);
+  const done = steps.filter(x => x[2]).length;
+  if (done === steps.length) return '';
+  return `<section class="card onboarding"><div class="section-heading"><div><h2>Get set up</h2><p class="micro muted">${done} of ${steps.length} done</p></div><button class="text-button" data-action="hide-onboarding">Hide</button></div>
+  <div class="progress"><span style="width:${done / steps.length * 100}%"></span></div>
+  <div class="onb-steps">${steps.map(([t, d, ok, action, value]) => `<button class="onb-step ${ok ? 'done' : ''}" data-action="${action}" ${value ? `data-value="${value}"` : ''} ${ok ? 'tabindex="-1"' : ''}><span class="onb-check">${ok ? ico('check') : ''}</span><span><b>${t}</b><small>${d}</small></span>${ok ? '' : ico('arrow')}</button>`).join('')}</div></section>`;
+}
+
 function welcome() {
-  return `<section class="hero"><div class="hero-copy"><div class="eyebrow">Welcome to Keyline</div><h2>Every great portfolio<br>starts with one deal.</h2><p>Add a property to underwrite it as a rental, a BRRRR or a flip, then track it from first look to closing.</p><div class="button-row"><button class="button primary" data-action="new-property">${ico('plus')}Add your first property</button><button class="button" data-action="reset-sample">Load sample workspace</button><button class="button" data-action="import">${ico('upload')}Restore a backup</button></div></div><div class="hero-visual"><img src="assets/house-1.jpg" alt="Illustrative modern home"><span class="hero-caption">Illustrative property</span></div></section>${disclaimer()}`;
+  const mode = state.settings.mode;
+  const copy = mode === 'agent' ? ['Your clients, deals and closings in one place.', 'Add a client or import your list, open a transaction and let Keyline track deadlines, showings and commission.', [['new-contact', 'people', 'Add your first client'], ['new-deal', 'doc', 'Create a transaction']]]
+    : mode === 'investor' ? ['Every great portfolio<br>starts with one deal.', 'Add a property to underwrite it as a rental, BRRRR, flip or wholesale deal, then track it from first look to closing.', [['new-property', 'building', 'Add your first property']]]
+    : ['Clients, deals and investments.<br>One workspace.', 'Track clients and transactions, and underwrite rentals, BRRRRs, flips and wholesale deals with the math shown.', [['new-contact', 'people', 'Add a client'], ['new-property', 'building', 'Analyze a property']]];
+  return `<section class="hero"><div class="hero-copy"><div class="eyebrow">Welcome to Keyline</div><h2>${copy[0]}</h2><p>${copy[1]}</p><div class="button-row">${copy[2].map(([a, i, l], n) => `<button class="button ${n ? '' : 'primary'}" data-action="${a}">${ico(i)}${l}</button>`).join('')}<button class="button" data-action="reset-sample">Explore sample data</button></div></div><div class="hero-visual"><img src="assets/house-1.jpg" alt="Illustrative modern home"><span class="hero-caption">Illustrative property</span></div></section>
+  ${gettingStarted()}${disclaimer()}`;
 }
 
 export function opportunities() {
@@ -165,10 +192,10 @@ export function portfolioTotals() {
   for (const p of owned) {
     const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
     const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
-    const bal = balanceAfter(r.principal, a.rate, a.years, months);
+    const bal = loanTerms(a).balanceAt(months);
     value += act.value || a.arv || a.price;
     debt += bal;
-    monthly += act.rent ? act.rent - (act.expenses || 0) - r.debtMonthly : r.monthly;
+    monthly += actualMonthly(p) ?? r.monthly;
     forecast += r.monthly;
   }
   return { count: owned.length, value, debt, equity: value - debt, monthly, forecast };
@@ -182,19 +209,19 @@ export function portfolio() {
   ${owned.length ? `<div class="m-only m-cards">${owned.map(p => {
     const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
     const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
-    const val = act.value || a.arv || a.price, bal = balanceAfter(r.principal, a.rate, a.years, months);
-    const actual = act.rent ? act.rent - (act.expenses || 0) - r.debtMonthly : null, diff = actual == null ? null : actual - r.monthly;
+    const val = act.value || a.arv || a.price, bal = loanTerms(a).balanceAt(months);
+    const actual = actualMonthly(p), diff = actual == null ? null : actual - r.monthly;
     return `<div class="card port-card"><button class="port-head" data-action="deal" data-id="${p.id}"><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)}${act.acquired ? ' · acquired ' + E(act.acquired) : ''}</small></span>${ico('arrow')}</button>
     <div class="port-grid"><div><small>Value</small><b>${money(val)}</b></div><div><small>Equity</small><b>${money(val - bal)}</b></div><div><small>Forecast</small><b>${money(r.monthly)}<span>/mo</span></b></div><div><small>Actual</small><b class="${tone(actual)}">${actual == null ? '—' : money(actual) + '<span>/mo</span>'}</b></div></div>
     <div class="port-foot">${diff == null ? '<span class="muted small">No actuals recorded yet</span>' : `<span class="delta ${diff >= 0 ? 'good' : 'bad'}">${diff >= 0 ? '▲' : '▼'} ${money(Math.abs(diff))}/mo ${diff >= 0 ? 'ahead of' : 'behind'} forecast</span>`}<button class="button small" data-action="edit-actuals" data-id="${p.id}">Record actuals</button></div></div>`; }).join('')}</div>
   <div class="table-wrap d-only"><table class="data-table"><thead><tr><th>Property</th><th>Acquired</th><th>Value</th><th>Equity</th><th>Forecast cash flow</th><th>Actual cash flow</th><th>Variance</th><th></th></tr></thead><tbody>${owned.map(p => {
     const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
     const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
-    const bal = balanceAfter(r.principal, a.rate, a.years, months);
+    const bal = loanTerms(a).balanceAt(months);
     const val = act.value || a.arv || a.price;
-    const actual = act.rent ? act.rent - (act.expenses || 0) - r.debtMonthly : null;
+    const actual = actualMonthly(p);
     return `<tr><td><button class="property-address" data-action="deal" data-id="${p.id}">${E(p.address)}</button><small class="muted" style="display:block">${E(p.city)}</small></td><td>${act.acquired ? E(act.acquired) : '—'}</td><td>${money(val)}</td><td>${money(val - bal)}</td><td>${money(r.monthly)}</td><td class="${tone(actual)}">${actual == null ? '—' : money(actual)}</td><td class="${tone(actual == null ? null : actual - r.monthly)}">${actual == null ? '—' : money(actual - r.monthly)}</td><td><button class="button small" data-action="edit-actuals" data-id="${p.id}">Record actuals</button></td></tr>`;
-  }).join('')}</tbody></table></div><p class="micro muted" style="margin-top:12px;line-height:1.8">Actual cash flow = recorded monthly rent − recorded monthly operating expenses − original loan payment. Value is your latest recorded estimate. No bank or accounting feed is connected.</p>`
+  }).join('')}</tbody></table></div><p class="micro muted" style="margin-top:12px;line-height:1.8">Actual cash flow = average of the last three months in the P&L (rent − expenses − mortgage), or your averages under Record actuals. Value is your latest recorded estimate. No bank or accounting feed is connected.</p>${plSection()}`
     : '<div class="empty"><h3>No owned properties yet.</h3><p>Move a deal to <b>Closed</b> in the pipeline and it appears here.</p></div>'}${disclaimer()}`;
 }
 
