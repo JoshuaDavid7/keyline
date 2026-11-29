@@ -36,7 +36,8 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 
 **Property data**
 - Address lookup (facts, owner, taxes, last sale), value and rent estimates with comps, listing search and ZIP market stats through RentCast, via your own small server (`server/`) so the API key never reaches the browser. Without a server, clearly labeled demo data is used.
-- Free neighborhood data (Census Reporter: income, home value, rent, population, age, owner share, vacancy) and FEMA flood zone, plus an OpenStreetMap property map.
+- Free neighborhood data (Census Reporter: income, home value, rent, population, age, owner share, vacancy) and FEMA flood zone.
+- Property and market maps: MapLibre with OpenFreeMap vector tiles (free, no key), price tags colored by strategy, count bubbles for nearby homes, light and dark map styles.
 
 **Everyone**
 - In-app alerts (bell): overdue actions, deadlines, showings, visitors to follow up, price reviews, cold clients, birthdays, home anniversaries, lease renewals, unrecorded months.
@@ -68,7 +69,7 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 | `dist/buyers.mjs` | Cash-buyer matching |
 | `dist/ledger.mjs` | Monthly P&L |
 | `dist/realdata.mjs`, `dist/propdata.mjs` | Property data (RentCast via server, Census, FEMA) and its screens |
-| `dist/map.mjs` | Property map, geocoding, research links |
+| `dist/map.mjs` | Maps (MapLibre + OpenFreeMap), geocoding, research links |
 | `dist/prefs.mjs` | Settings page |
 | `dist/views.mjs` | Overview, properties, pipeline, tasks, compare, portfolio |
 | `dist/dialogs.mjs` | Forms, printable brief, command palette |

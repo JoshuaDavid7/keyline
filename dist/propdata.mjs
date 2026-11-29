@@ -106,7 +106,7 @@ export function marketView() {
   <button class="button primary" type="submit">${m.loading ? 'Searching…' : 'Search'}</button></form>
   ${m.error ? `<div class="demo-note bad">${ico('warn')}<span>${E(m.error)}</span></div>` : ''}
   ${s ? marketStatsBlock(s) : ''}
-  ${m.results ? `<div class="section-heading" style="margin-top:18px"><h2>${m.results.length} homes for sale</h2>${badge(m.results[0]?.source || (isLive() ? 'rentcast' : 'demo'))}</div>
+  ${m.results ? `<div class="section-heading" style="margin-top:18px"><h2>${m.results.length >= 48 ? `Newest ${m.results.length}` : m.results.length} homes for sale</h2>${badge(m.results[0]?.source || (isLive() ? 'rentcast' : 'demo'))}</div>
   <div class="map-canvas card market-map" id="market-map"><div class="map-loading">Loading map…</div></div>
   <div class="listing-grid">${m.results.map(listingCard).join('')}</div>` : !m.loading ? `<div class="empty">${ico('search')}<h3>Find your next deal</h3><p>Enter a ZIP code to see homes for sale, median prices, rents and days on market.</p></div>` : ''}`;
 }

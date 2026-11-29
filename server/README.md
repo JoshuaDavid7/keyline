@@ -6,21 +6,20 @@ What it does:
 - Adds your RentCast key on the server, so the key is never visible in the browser.
 - Only answers requests from your own Keyline sites (`ALLOWED_ORIGINS`).
 - Caches every answer for 24 hours, so repeat lookups are free.
-- Stops at a monthly request cap (`MONTHLY_LIMIT`), so you can't run up overage charges.
+- Counts every RentCast request exactly (a Durable Object, which handles one request at a time) and stops at `MONTHLY_LIMIT`, so you can't run up overage charges. Without the counter it refuses paid lookups.
 
 ## Set up (about 10 minutes, free)
 
-1. **RentCast:** create an account at https://www.rentcast.io/api, choose the free Developer plan (50 requests a month), and copy your API key from the dashboard.
-2. **Cloudflare:** create a free account at https://dash.cloudflare.com.
-3. **Create the Worker:** Workers & Pages → Create → Worker → name it `keyline-data` → Deploy. Then **Edit code**, replace everything with the contents of `worker.js`, and **Deploy**.
-4. **Usage counter (for the monthly cap):** Workers & Pages → KV → Create namespace `keyline-usage`. Then in your Worker → Settings → Bindings → Add → KV namespace, variable name `USAGE`, namespace `keyline-usage`.
-5. **Settings:** Worker → Settings → Variables and secrets:
-   - `RENTCAST_API_KEY` (type **Secret**): your RentCast key
-   - `ALLOWED_ORIGINS` (type Text): `https://joshuadavid7.github.io,http://localhost:4317`
-   - `MONTHLY_LIMIT` (type Text): `45` on the free plan
-6. **Connect Keyline:** copy the Worker address (like `https://keyline-data.yourname.workers.dev`), open Keyline → Settings & data → Property data server, paste it, and press **Test connection**.
+1. **RentCast:** create an account at https://www.rentcast.io/api, activate the free Developer plan (50 requests a month), and create an API key. Keep it private.
+2. **Cloudflare:** create a free account at https://dash.cloudflare.com/sign-up.
+3. **Log in from this folder:** `cd server && npx wrangler login`, then click **Allow** in the browser.
+4. **Deploy:** `npx wrangler deploy`. The first time, it asks you to pick a workers.dev name; the server address becomes `https://keyline-data.<name>.workers.dev`. The usage counter is created automatically.
+5. **Add the key:** `npx wrangler secret put RENTCAST_API_KEY` and paste the key at the hidden prompt. It is stored only in Cloudflare.
+6. **Check it:** open `https://keyline-data.<name>.workers.dev/health` with an allowed site, or use Keyline → Settings → Property data → **Test connection**. It shows the monthly limit and how many requests are used.
 
-Each property lookup uses up to 3 requests (facts, value estimate, rent estimate). A market search uses 1–2. Cached answers use none.
+`ALLOWED_ORIGINS` and `MONTHLY_LIMIT` live in `wrangler.toml`; change them there and run `npx wrangler deploy` again.
+
+Each property lookup uses up to 3 requests (facts, value estimate, rent estimate). A market search uses 1–2 (up to 250 listings in one request, newest shown first). Cached answers use none.
 
 ## Limits until accounts exist
 

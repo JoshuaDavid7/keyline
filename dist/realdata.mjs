@@ -5,8 +5,10 @@
 // Free layer (no key): FCC area lookup → Census Reporter (ACS 5-year) neighborhood stats, FEMA flood zone.
 import { state } from './store.mjs';
 
-const CACHE_KEY = 'keyline:datacache';
+const CACHE_KEY = 'keyline:datacache2';
 const DAY = 864e5;
+const CACHE_MAX_BYTES = 600000; // the workspace shares browser storage, so keep cached answers small
+try { localStorage.removeItem('keyline:datacache'); } catch { /* storage blocked */ }
 
 // ---------------------------------------------------------------- helpers
 export const isLive = () => !!state.settings.dataServer;
@@ -25,12 +27,14 @@ function cacheSet(key, data) {
     all[key] = { at: Date.now(), data };
     const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at);
     for (const k of keys.slice(40)) delete all[k];
-    localStorage.setItem(CACHE_KEY, JSON.stringify(all));
+    let text = JSON.stringify(all);
+    for (const k of keys.slice(0, 40).reverse()) { if (text.length <= CACHE_MAX_BYTES || k === key) break; delete all[k]; text = JSON.stringify(all); }
+    if (text.length <= CACHE_MAX_BYTES) localStorage.setItem(CACHE_KEY, text);
   } catch { /* storage full or blocked: skip caching */ }
 }
 
-/** Call the person's proxy server (which adds the RentCast key server-side). */
-async function rentcast(path, params) {
+/** Call the person's proxy server (which adds the RentCast key server-side). `shape` trims the answer to what Keyline uses before caching it. */
+async function rentcast(path, params, shape = x => x) {
   const base = state.settings.dataServer.replace(/\/+$/, '');
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
   const url = `${base}/v1/${path}?${qs}`;
@@ -46,8 +50,9 @@ async function rentcast(path, params) {
     if (res.status === 404) throw new Error('No property data found for that address.');
     throw new Error(body?.message || `Property data request failed (${res.status}).`);
   }
-  cacheSet(url, body);
-  return body;
+  const data = shape(body);
+  cacheSet(url, data);
+  return data;
 }
 
 // ---------------------------------------------------------------- demo generator (deterministic per address)
@@ -108,27 +113,30 @@ export async function fetchPropertyData(p) {
   }
   const address = fullAddress(p);
   const params = { address, propertyType: TYPE_MAP[p.type], bedrooms: p.beds || '', bathrooms: p.baths || '', squareFootage: p.sqft || '', compCount: 10 };
-  const [records, value, rent] = await Promise.all([rentcast('properties', { address, limit: 1 }).catch(() => []), rentcast('avm/value', params), rentcast('avm/rent/long-term', params).catch(() => null)]);
-  const rec = Array.isArray(records) ? records[0] : null;
-  const tax = latestByYear(rec?.propertyTaxes), assess = latestByYear(rec?.taxAssessments);
-  return {
-    source: 'rentcast', fetchedAt: new Date().toISOString(),
-    record: rec ? {
+  const record = recs => {
+    const rec = Array.isArray(recs) ? recs[0] : null;
+    if (!rec) return null;
+    const tax = latestByYear(rec.propertyTaxes), assess = latestByYear(rec.taxAssessments);
+    return {
       beds: rec.bedrooms ?? null, baths: rec.bathrooms ?? null, sqft: rec.squareFootage ?? null, year: rec.yearBuilt ?? null, lot: rec.lotSize ?? null, type: TYPE_BACK[rec.propertyType] || p.type,
       owners: rec.owner?.names || [], ownerType: rec.owner?.type || '', ownerOccupied: rec.ownerOccupied ?? null, mailing: rec.owner?.mailingAddress?.formattedAddress || '',
       assessed: assess?.value ?? null, taxes: tax?.total ?? null, taxYear: tax?.year ?? null, lastSaleDate: (rec.lastSaleDate || '').slice(0, 10), lastSalePrice: rec.lastSalePrice ?? null,
       zip: rec.zipCode || '', county: rec.county || '', lat: rec.latitude ?? null, lng: rec.longitude ?? null,
       history: Object.values(rec.history || {}).map(h => ({ date: (h.date || '').slice(0, 10), event: h.event || '', price: h.price ?? null })).sort((a, b) => b.date.localeCompare(a.date)),
       features: rec.features || {},
-    } : null,
-    value: { price: value.price, low: value.priceRangeLow, high: value.priceRangeHigh, comps: normComps(value.comparables) },
-    rent: rent ? { rent: rent.rent, low: rent.rentRangeLow, high: rent.rentRangeHigh, comps: normComps(rent.comparables) } : null,
+    };
   };
+  const [rec, value, rent] = await Promise.all([
+    rentcast('properties', { address, limit: 1 }, record).catch(() => null),
+    rentcast('avm/value', params, v => ({ price: v.price, low: v.priceRangeLow, high: v.priceRangeHigh, comps: normComps(v.comparables) })),
+    rentcast('avm/rent/long-term', params, v => ({ rent: v.rent, low: v.rentRangeLow, high: v.rentRangeHigh, comps: normComps(v.comparables) })).catch(() => null),
+  ]);
+  return { source: 'rentcast', fetchedAt: new Date().toISOString(), record: rec, value, rent };
 }
 
 // ---------------------------------------------------------------- market search
 /** Active sale listings for a ZIP or "City, ST". */
-export async function searchListings({ zip = '', city = '', st = '', minPrice = '', maxPrice = '', beds = '', type = '', limit = 24 }) {
+export async function searchListings({ zip = '', city = '', st = '', minPrice = '', maxPrice = '', beds = '', type = '', limit = 48 }) {
   if (!isLive()) {
     const r = seeded(`${zip}${city}${st}${minPrice}${maxPrice}${beds}${type}`);
     const ppsf = PPSF[city] || 175;
@@ -139,8 +147,10 @@ export async function searchListings({ zip = '', city = '', st = '', minPrice = 
       return { id: `demo-${i}`, address: `${100 + Math.floor(r() * 4800)} ${STREETS[Math.floor(r() * STREETS.length)]} ${SUFFIX[Math.floor(r() * SUFFIX.length)]}`, city: city || 'Indianapolis', st: st || 'IN', zip: zip || '', price, beds: bd, baths: Math.max(1, bd - 1 + (r() > 0.5 ? 0.5 : 0)), sqft, year: 1930 + Math.floor(r() * 90), type: type || (r() > 0.8 ? 'Duplex' : 'Single family'), dom: Math.floor(r() * 90), listed: daysAgo(Math.floor(r() * 90)), mls: `D${100000 + Math.floor(r() * 899999)}`, agent: `${FIRST[Math.floor(r() * 10)]} ${LAST[Math.floor(r() * 10)]}`, office: 'Demo Realty', lat: 39.77 + (r() - 0.5) * 0.12, lng: -86.16 + (r() - 0.5) * 0.15, source: 'demo' };
     });
   }
-  const res = await rentcast('listings/sale', { zipCode: zip, city: zip ? '' : city, state: zip ? '' : st, status: 'Active', price: minPrice || maxPrice ? `${minPrice || 0}:${maxPrice || 99999999}` : '', bedrooms: beds ? `${beds}:20` : '', propertyType: TYPE_MAP[type] || '', limit });
-  return (res || []).map(l => ({ id: l.id, address: l.addressLine1 || l.formattedAddress, city: l.city, st: l.state, zip: l.zipCode, price: l.price, beds: l.bedrooms, baths: l.bathrooms, sqft: l.squareFootage, year: l.yearBuilt, type: TYPE_BACK[l.propertyType] || 'Single family', dom: l.daysOnMarket, listed: (l.listedDate || '').slice(0, 10), mls: l.mlsNumber || '', agent: l.listingAgent?.name || '', office: l.listingOffice?.name || '', lat: l.latitude, lng: l.longitude, source: 'rentcast' }));
+  // RentCast returns the oldest listings first and charges per request, not per result: fetch up to 250 in one request, keep the newest.
+  const toListing = l => ({ id: l.id, address: l.addressLine1 || l.formattedAddress, city: l.city, st: l.state, zip: l.zipCode, price: l.price, beds: l.bedrooms, baths: l.bathrooms, sqft: l.squareFootage, year: l.yearBuilt, type: TYPE_BACK[l.propertyType] || 'Single family', dom: l.daysOnMarket, listed: (l.listedDate || '').slice(0, 10), mls: l.mlsNumber || '', agent: l.listingAgent?.name || '', office: l.listingOffice?.name || '', lat: l.latitude, lng: l.longitude, source: 'rentcast' });
+  return rentcast('listings/sale', { zipCode: zip, city: zip ? '' : city, state: zip ? '' : st, status: 'Active', price: minPrice || maxPrice ? `${minPrice || 0}:${maxPrice || 99999999}` : '', bedrooms: beds ? `${beds}:20` : '', propertyType: TYPE_MAP[type] || '', limit: 250 },
+    res => (Array.isArray(res) ? res : []).map(toListing).sort((x, y) => (y.listed || '').localeCompare(x.listed || '') || (x.dom ?? 1e9) - (y.dom ?? 1e9)).slice(0, limit));
 }
 
 /** ZIP-level sale and rental statistics with a 12-month history. */
@@ -155,12 +165,13 @@ export async function marketStats(zip) {
       sale: { median: Math.round(base * trend / 1000) * 1000, ppsf: Math.round(base / 1550), dom: Math.round(18 + r() * 40), listings: Math.round(40 + r() * 160), newListings: Math.round(10 + r() * 50), history: months.map((m, i) => ({ month: m, median: Math.round(base * (1 + (trend - 1) * i / 11) * (0.98 + r() * 0.04) / 1000) * 1000 })) },
       rental: { median: Math.round(rentBase / 5) * 5, dom: Math.round(14 + r() * 25), listings: Math.round(30 + r() * 120), history: months.map((m, i) => ({ month: m, median: Math.round(rentBase * (1 + 0.03 * i / 11) * (0.98 + r() * 0.04) / 5) * 5 })) } };
   }
-  const res = await rentcast('markets', { zipCode: zip, dataType: 'All', historyRange: 12 });
   const hist = (h, key) => Object.entries(h || {}).sort(([a], [b]) => a.localeCompare(b)).map(([month, v]) => ({ month, median: v[key] ?? null })).filter(x => x.median != null);
-  const s = res?.saleData, rt = res?.rentalData;
-  return { source: 'rentcast', zip,
-    sale: s ? { median: s.medianPrice, ppsf: s.medianPricePerSquareFoot, dom: s.medianDaysOnMarket ?? s.averageDaysOnMarket, listings: s.totalListings, newListings: s.newListings, history: hist(s.history, 'medianPrice') } : null,
-    rental: rt ? { median: rt.medianRent, dom: rt.medianDaysOnMarket ?? rt.averageDaysOnMarket, listings: rt.totalListings, history: hist(rt.history, 'medianRent') } : null };
+  return rentcast('markets', { zipCode: zip, dataType: 'All', historyRange: 12 }, res => {
+    const s = res?.saleData, rt = res?.rentalData;
+    return { source: 'rentcast', zip,
+      sale: s ? { median: s.medianPrice, ppsf: s.medianPricePerSquareFoot, dom: s.medianDaysOnMarket ?? s.averageDaysOnMarket, listings: s.totalListings, newListings: s.newListings, history: hist(s.history, 'medianPrice') } : null,
+      rental: rt ? { median: rt.medianRent, dom: rt.medianDaysOnMarket ?? rt.averageDaysOnMarket, listings: rt.totalListings, history: hist(rt.history, 'medianRent') } : null };
+  });
 }
 
 // ---------------------------------------------------------------- free public data (no key)

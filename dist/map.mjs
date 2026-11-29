@@ -1,91 +1,160 @@
 // Property map and research links.
-// Map: Leaflet (loaded on demand from cdnjs) with OpenStreetMap tiles.
+// Map: MapLibre GL (loaded on demand from cdnjs) with OpenFreeMap vector tiles (free, no key; OpenStreetMap data).
+// Properties show as price tags colored by strategy. Light and dark map styles follow the app theme.
 // Geocoding: OpenStreetMap Nominatim, only when the person taps "Locate on map" (sends that address to OSM).
 import { state, ui, persist, findProperty } from './store.mjs';
-import { E, ico, money, compact, toast, EMBEDDED } from './ui.mjs';
+import { E, ico, money, compact, toast, EMBEDDED, isMobile } from './ui.mjs';
 import { photoSrc, strategyName } from './lab.mjs';
 import { dataPanel, neighborhoodPanel } from './propdata.mjs';
 
-const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+const LIB = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.6.0/';
 const STRAT_CLASS = { Rental: 's1', BRRRR: 's2', Flip: 's3', Wholesale: 's4' };
-let leafletPromise = null;
-let bigMap = null, miniMap = null;
+let libPromise = null;
+let bigMap = null, miniMap = null, marketMap = null;
 
-/** Load Leaflet's script and stylesheet once. Resolves to window.L. */
-function loadLeaflet() {
-  if (window.L) return Promise.resolve(window.L);
-  if (leafletPromise) return leafletPromise;
-  leafletPromise = new Promise((resolve, reject) => {
+/** Load MapLibre's script and stylesheet once. Resolves to window.maplibregl. */
+function loadLib() {
+  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  if (libPromise) return libPromise;
+  libPromise = new Promise((resolve, reject) => {
     const css = document.createElement('link');
-    css.rel = 'stylesheet'; css.href = `${LEAFLET}leaflet.min.css`;
+    css.rel = 'stylesheet'; css.href = `${LIB}maplibre-gl.min.css`;
     document.head.append(css);
     const js = document.createElement('script');
-    js.src = `${LEAFLET}leaflet.min.js`;
-    js.onload = () => resolve(window.L);
-    js.onerror = () => { leafletPromise = null; reject(new Error('The map could not load. Check your connection.')); };
+    js.src = `${LIB}maplibre-gl.min.js`;
+    js.onload = () => resolve(window.maplibregl);
+    js.onerror = () => { libPromise = null; reject(new Error('The map could not load. Check your connection.')); };
     document.head.append(js);
   });
-  return leafletPromise;
+  return libPromise;
 }
 
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-function tiles(L) {
-  // OpenStreetMap's standard tiles: free with attribution, no key. Dark mode darkens them with a CSS filter.
-  return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, className: isDark() ? 'osm-dark' : '',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-  });
-}
-const pin = (L, p, active = false) => L.divIcon({ className: `kl-pin ${STRAT_CLASS[p.strategy] || 's1'} ${active ? 'active' : ''}`, html: '<span></span>', iconSize: [28, 36], iconAnchor: [14, 34], popupAnchor: [0, -30] });
+const styleUrl = () => `https://tiles.openfreemap.org/styles/${isDark() ? 'dark' : 'positron'}`;
 const located = () => state.properties.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+const short = n => (n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `$${Math.round(n / 1e3)}K`);
+
+/** A new map in `el`, with zoom buttons and compact attribution. */
+function makeMap(gl, el, opts = {}) {
+  el.querySelector('.map-loading')?.remove();
+  const map = new gl.Map({ container: el, style: styleUrl(), center: [-86.1, 39.8], zoom: 6, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, ...opts });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new gl.NavigationControl({ showCompass: false }), 'top-right');
+  map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-right');
+  collapseAttribution(map);
+  map.on('error', e => { if (/style|Failed to fetch/i.test(e?.error?.message || '')) el.insertAdjacentHTML('beforeend', '<div class="map-loading">Map tiles are unavailable right now.</div>'); });
+  return map;
+}
+
+/** Price tag marker element. */
+function tag(text, cls, label) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `kl-tag ${cls}`;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = `<b>${E(text)}</b>`;
+  return b;
+}
 
 function popupHtml(p, headline) {
   const h = headline(p);
-  return `<div class="kl-pop"><img src="${photoSrc(p)}" alt=""><div class="kl-pop-body"><span class="kl-pop-tag">${E(strategyName(p.strategy))} · ${E(p.stage)}</span><b>${E(p.address)}</b><small>${E(p.city)}</small>
+  return `<div class="kl-pop"><img src="${photoSrc(p)}" alt=""><div class="kl-pop-body"><span class="kl-pop-tag"><i class="key rect ${STRAT_CLASS[p.strategy] || 's1'}"></i>${E(strategyName(p.strategy))} · ${E(p.stage)}</span><b>${E(p.address)}</b><small>${E(p.city)}</small>
   <div class="kl-pop-nums"><span><small>Price</small><b>${money(p.assumptions.price)}</b></span><span><small>${E(h.primaryLabel.replace('Est. ', ''))}</small><b>${money(h.primary)}</b></span></div>
   <button class="button primary small" data-action="deal" data-id="${p.id}">Open analysis</button></div></div>`;
 }
 
+/**
+ * Group markers whose tags would overlap on screen into a count bubble (tap to zoom in); show single price tags otherwise.
+ * items: [{ marker, lngLat }]. Re-runs after every zoom or pan.
+ */
+function clusterize(gl, map, items, radius = 46) {
+  let bubbles = [];
+  const run = () => {
+    bubbles.forEach(m => m.remove()); bubbles = [];
+    const pts = items.map(it => ({ it, px: map.project(it.lngLat) }));
+    const used = new Set();
+    for (let i = 0; i < pts.length; i++) {
+      if (used.has(i)) continue;
+      const group = [pts[i]]; used.add(i);
+      for (let j = i + 1; j < pts.length; j++) if (!used.has(j) && Math.hypot(pts[j].px.x - pts[i].px.x, pts[j].px.y - pts[i].px.y) < radius) { group.push(pts[j]); used.add(j); }
+      const single = group.length === 1 || map.getZoom() >= map.getMaxZoom() - 0.5;
+      group.forEach(g => { g.it.marker.getElement().style.display = single ? '' : 'none'; });
+      if (single) continue;
+      const lng = group.reduce((n, g) => n + g.it.lngLat[0], 0) / group.length, lat = group.reduce((n, g) => n + g.it.lngLat[1], 0) / group.length;
+      const el = document.createElement('button');
+      el.type = 'button'; el.className = 'kl-cluster'; el.textContent = group.length;
+      el.setAttribute('aria-label', `${group.length} properties here. Zoom in.`);
+      el.addEventListener('click', e => { e.stopPropagation(); const bb = new gl.LngLatBounds(); group.forEach(g => bb.extend(g.it.lngLat)); map.fitBounds(bb, { padding: 90, maxZoom: Math.min(map.getMaxZoom(), map.getZoom() + 4), duration: 600 }); });
+      bubbles.push(new gl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map));
+    }
+  };
+  map.on('moveend', run);
+  map.on('zoomend', run);
+  run();
+  return run;
+}
+
+/** Start with the credits collapsed behind the (i) button. */
+function collapseAttribution(map) {
+  const close = () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+  map.once('load', close); map.once('idle', close);
+}
+
+function fit(gl, map, pts, maxZoom = 13, padding = 60) {
+  if (!pts.length) return;
+  if (pts.length === 1) { map.jumpTo({ center: [pts[0].lng, pts[0].lat], zoom: Math.min(maxZoom, 14) }); return; }
+  const b = new gl.LngLatBounds();
+  for (const p of pts) b.extend([p.lng, p.lat]);
+  map.fitBounds(b, { padding: isMobile() ? 40 : padding, maxZoom, duration: 0 });
+}
+
 // ---------------------------------------------------------------- Map screen
 export function mapView(headline) {
-  if (EMBEDDED) return `<div class="page-heading"><div><h1>Map</h1><p class="keep">The map needs map tiles from OpenStreetMap, which this shared view blocks. Open Keyline at its public link to use the map.</p></div></div>`;
+  if (EMBEDDED) return `<div class="page-heading"><div><h1>Map</h1><p class="keep">The map needs map tiles from OpenFreeMap, which this shared view blocks. Open Keyline at its public link to use the map.</p></div></div>`;
   const f = ui.mapFilter || 'All';
   const list = state.properties.filter(p => f === 'All' || p.strategy === f);
   const missing = list.filter(p => !Number.isFinite(p.lat));
-  return `<div class="page-heading"><div><h1>Map</h1><p class="keep">${located().length} of ${state.properties.length} properties on the map. Tap a pin for the numbers.</p></div></div>
+  return `<div class="page-heading"><div><h1>Map</h1><p class="keep">${located().length} of ${state.properties.length} properties on the map. Tap a price tag for the numbers.</p></div></div>
   <div class="toolbar"><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<button class="filter ${f === s ? 'active' : ''}" data-action="map-filter" data-value="${s}">${s === 'All' ? 'All' : `<i class="key rect ${STRAT_CLASS[s]}"></i>${strategyName(s)}`}</button>`).join('')}</div></div>
-  <div class="map-layout"><div class="map-canvas card" id="map-canvas" role="region" aria-label="Property map"><div class="map-loading">Loading map…</div></div>
+  <div class="map-layout"><div class="map-canvas card" id="map-canvas" role="region" aria-label="Property map"><div class="map-loading">Loading map…</div><button class="map-fit" type="button" id="map-fit" hidden>${ico('target')}Show all</button></div>
   <div class="map-list">${list.map(p => { const h = headline(p); const has = Number.isFinite(p.lat);
     return `<div class="map-item" data-map-focus="${has ? p.id : ''}" tabindex="${has ? 0 : -1}"><img src="${photoSrc(p)}" alt=""><div class="map-item-main"><b>${E(p.address)}</b><small><i class="key rect ${STRAT_CLASS[p.strategy]}"></i>${E(strategyName(p.strategy))} · ${compact(p.assumptions.price)} · ${money(h.primary)}${['Rental', 'BRRRR'].includes(p.strategy) ? '/mo' : ''}</small></div>${has ? `<button class="icon-button" data-action="deal" data-id="${p.id}" aria-label="Open ${E(p.address)}">${ico('arrow')}</button>` : `<button class="button small" data-action="locate" data-id="${p.id}">${ico('target')}Locate</button>`}</div>`; }).join('') || '<p class="empty-cell">No properties for this filter.</p>'}</div></div>
-  ${missing.length ? `<p class="footnote">"Locate" looks up the address with OpenStreetMap's free search (only that address is sent). You can also drag a pin to fine-tune its position.</p>` : '<p class="footnote">Map data © OpenStreetMap contributors. Drag a pin to fine-tune a location.</p>'}`;
+  <p class="footnote">${missing.length ? '"Locate" looks up the address with OpenStreetMap\'s free search (only that address is sent). ' : ''}Map data © OpenStreetMap contributors, tiles by OpenFreeMap. To fine-tune a location, drag the pin under Deal analysis → Map & research.</p>`;
 }
 
 export async function showMap(headline) {
   const el = document.getElementById('map-canvas');
   if (!el) return;
   try {
-    const L = await loadLeaflet();
+    const gl = await loadLib();
     if (!document.body.contains(el)) return;
     bigMap?.remove();
-    el.querySelector('.map-loading')?.remove();
-    bigMap = L.map(el, { zoomControl: true, scrollWheelZoom: true, tap: true });
-    tiles(L).addTo(bigMap);
+    const map = bigMap = makeMap(gl, el, { cooperativeGestures: false });
     const f = ui.mapFilter || 'All';
     const pts = located().filter(p => f === 'All' || p.strategy === f);
-    const markers = new Map();
+    const markers = new Map(), items = [];
+    let active = null;
+    const select = id => { if (active) active.getElement().classList.remove('on'); active = markers.get(id) || null; if (active) active.getElement().classList.add('on'); };
     for (const p of pts) {
-      const m = L.marker([p.lat, p.lng], { icon: pin(L, p), draggable: true, keyboard: true, title: p.address }).addTo(bigMap).bindPopup(popupHtml(p, headline), { maxWidth: 280, minWidth: 240 });
-      m.on('dragend', () => { const ll = m.getLatLng(); p.lat = +ll.lat.toFixed(6); p.lng = +ll.lng.toFixed(6); persist(); toast(`Moved ${p.address}.`); });
+      const h = headline(p);
+      const node = tag(short(p.assumptions.price), STRAT_CLASS[p.strategy] || 's1', `${p.address}, ${money(p.assumptions.price)}`);
+      const popup = new gl.Popup({ offset: 18, maxWidth: '280px', closeButton: true, focusAfterOpen: false, className: 'kl-popup' }).setHTML(popupHtml(p, headline));
+      popup.on('open', () => select(p.id));
+      popup.on('close', () => { if (active === markers.get(p.id)) select(null); });
+      const m = new gl.Marker({ element: node, anchor: 'bottom' }).setLngLat([p.lng, p.lat]).setPopup(popup).addTo(map);
+      node.title = `${p.address} · ${money(h.primary)}`;
       markers.set(p.id, m);
+      items.push({ marker: m, lngLat: [p.lng, p.lat] });
     }
-    if (pts.length) bigMap.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])).pad(0.25), { maxZoom: 13 });
-    else bigMap.setView([39.8, -86.1], 6);
+    fit(gl, map, pts);
+    clusterize(gl, map, items);
+    const fitBtn = el.querySelector('#map-fit');
+    if (pts.length > 1) { fitBtn.hidden = false; fitBtn.onclick = () => { markers.forEach(m => m.getPopup().isOpen() && m.togglePopup()); const b = new gl.LngLatBounds(); pts.forEach(p => b.extend([p.lng, p.lat])); map.fitBounds(b, { padding: isMobile() ? 40 : 60, maxZoom: 13 }); }; }
     document.querySelectorAll('[data-map-focus]').forEach(item => {
-      const go = () => { const m = markers.get(item.dataset.mapFocus); if (!m) return; bigMap.flyTo(m.getLatLng(), 15, { duration: 0.6 }); m.openPopup(); document.getElementById('map-canvas').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+      const go = () => { const m = markers.get(item.dataset.mapFocus); if (!m) return; markers.forEach(x => x !== m && x.getPopup().isOpen() && x.togglePopup()); map.flyTo({ center: m.getLngLat(), zoom: 15, duration: 700, offset: [0, 80] }); if (!m.getPopup().isOpen()) m.togglePopup(); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
       item.addEventListener('click', e => { if (!e.target.closest('[data-action]')) go(); });
       item.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
     });
-    setTimeout(() => bigMap?.invalidateSize(), 50);
   } catch (err) {
     el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`;
   }
@@ -141,38 +210,36 @@ export async function showMiniMap(pid) {
   const p = findProperty(pid);
   if (!el || !p || !Number.isFinite(p.lat)) return;
   try {
-    const L = await loadLeaflet();
+    const gl = await loadLib();
     if (!document.body.contains(el)) return;
     miniMap?.remove();
-    miniMap = L.map(el, { zoomControl: true, scrollWheelZoom: false, dragging: !L.Browser.mobile, tap: true }).setView([p.lat, p.lng], 15);
-    tiles(L).addTo(miniMap);
-    const m = L.marker([p.lat, p.lng], { icon: pin(L, p, true), draggable: true, title: p.address }).addTo(miniMap);
-    m.on('dragend', () => { const ll = m.getLatLng(); p.lat = +ll.lat.toFixed(6); p.lng = +ll.lng.toFixed(6); persist(); toast('Location updated.'); });
-    setTimeout(() => miniMap?.invalidateSize(), 50);
+    const map = miniMap = makeMap(gl, el, { center: [p.lng, p.lat], zoom: 15, cooperativeGestures: true });
+    const node = tag(short(p.assumptions.price), `${STRAT_CLASS[p.strategy] || 's1'} on drag`, `${p.address}. Drag to adjust the location.`);
+    const m = new gl.Marker({ element: node, anchor: 'bottom', draggable: true }).setLngLat([p.lng, p.lat]).addTo(map);
+    m.on('dragend', () => { const ll = m.getLngLat(); p.lat = +ll.lat.toFixed(6); p.lng = +ll.lng.toFixed(6); persist(); toast('Location updated.'); });
   } catch (err) {
     el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`;
   }
 }
 
 // ---------------------------------------------------------------- Market search map
-let marketMap = null;
 export async function showMarketMap(items) {
   const el = document.getElementById('market-map');
   if (!el) return;
   const pts = (items || []).filter(l => Number.isFinite(l.lat) && Number.isFinite(l.lng));
   if (!pts.length) { el.remove(); return; }
   try {
-    const L = await loadLeaflet();
+    const gl = await loadLib();
     if (!document.body.contains(el)) return;
     marketMap?.remove();
-    el.querySelector('.map-loading')?.remove();
-    marketMap = L.map(el, { scrollWheelZoom: false });
-    tiles(L).addTo(marketMap);
+    const map = marketMap = makeMap(gl, el, { cooperativeGestures: true });
+    const items = [];
     for (const l of pts) {
-      L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'kl-pin s2', html: '<span></span>', iconSize: [28, 36], iconAnchor: [14, 34], popupAnchor: [0, -30] }), title: l.address }).addTo(marketMap)
-        .bindPopup(`<div class="kl-pop-body"><b>${E(money(l.price))}</b><small>${E(l.address)}</small><small>${l.beds ?? '—'} bd · ${l.baths ?? '—'} ba · ${l.sqft ? l.sqft.toLocaleString() : '—'} sqft</small><button class="button primary small" data-action="add-listing" data-id="${E(l.id)}">Add to Properties</button></div>`, { maxWidth: 240 });
+      const node = tag(short(l.price), 'listing', `${l.address}, ${money(l.price)}`);
+      const popup = new gl.Popup({ offset: 18, maxWidth: '250px', focusAfterOpen: false, className: 'kl-popup' }).setHTML(`<div class="kl-pop-body"><b>${E(money(l.price))}</b><small>${E(l.address)}</small><small>${l.beds ?? '—'} bd · ${l.baths ?? '—'} ba · ${l.sqft ? l.sqft.toLocaleString() : '—'} sqft</small><button class="button primary small" data-action="add-listing" data-id="${E(l.id)}">Add to Properties</button></div>`);
+      items.push({ marker: new gl.Marker({ element: node, anchor: 'bottom' }).setLngLat([l.lng, l.lat]).setPopup(popup).addTo(map), lngLat: [l.lng, l.lat] });
     }
-    marketMap.fitBounds(L.latLngBounds(pts.map(l => [l.lat, l.lng])).pad(0.15), { maxZoom: 14 });
-    setTimeout(() => marketMap?.invalidateSize(), 50);
+    fit(gl, map, pts, 14, 40);
+    clusterize(gl, map, items, 40);
   } catch (err) { el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`; }
 }
