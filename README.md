@@ -22,6 +22,16 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 - Calculators: monthly payment (PITI + PMI), affordability (28/36 debt-to-income), seller net sheet, commission. Every result shows its formula.
 - Buyer matching: properties scored against a buyer's market, budget and bedrooms.
 
+**Wholesale**
+- Fourth strategy next to Buy & hold, BRRRR and Fix & flip: maximum allowable offer (ARV × buyer rule − repairs − your fee), spread, net assignment fee after costs, cash at risk, the buyer's all-in price and estimated flip profit, and a clear "works / renegotiate by $X" verdict.
+- What-if sliders, scenarios, sensitivity grid and offer solver all support wholesale.
+
+**Map & research**
+- Map screen with every property as a pin colored by strategy (OpenStreetMap tiles, Leaflet loaded on demand); tap a pin for price and headline numbers; drag to fine-tune a location.
+- "Locate on map" looks up an address with OpenStreetMap Nominatim (only that address is sent, only when tapped).
+- Deal analysis → Map & research: mini map plus one-tap research links (Google Maps, Zillow, sold-price history, county records, FEMA flood map, schools, Walk Score, Census Reporter).
+- Live property data (owner, AVM value and rent estimates, sales history) is not connected; it needs a licensed provider and a small server to keep the API key private.
+
 **Interactive charts**
 - Commission this year: cumulative GCI against the pace needed to hit your goal, with a crosshair tooltip and a table view.
 - Deal analysis: What-if sliders (price, rent, rate, down payment; renovation, ARV, refinance LTV or months to sell for BRRRR and flips) that update every result live; "Where each rent dollar goes" segmented bar; expense bars; 10-year value, equity and debt chart.
@@ -70,6 +80,8 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 | `dist/lab.mjs` | Deal analysis |
 | `dist/agent.mjs` | Clients, transactions, GCI, agent calculators |
 | `dist/tour.mjs` | First-run tour and role selection |
+| `dist/charts.mjs` | Interactive chart kit and stat tiles |
+| `dist/map.mjs` | Property map, address lookup, research links |
 | `dist/views.mjs` | Overview, opportunities, pipeline, tasks, compare, portfolio, people, research |
 | `dist/dialogs.mjs` | Forms, printable brief, command palette, exports |
 | `dist/app.mjs` | Shell, routing and event handling |

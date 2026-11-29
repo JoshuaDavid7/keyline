@@ -5,22 +5,23 @@ import { $, $$, E, ico, toast, modal, closeModal, download, imageToDataUrl, toda
 import { tour, maybeShowTour } from './tour.mjs';
 import { initCharts, enter } from './charts.mjs';
 import { lab, labResults, matchSummary, currentProperty, liveMetric, sectionSummary, sliderFmt, sliderPct } from './lab.mjs';
-import { overview, opportunities, pipeline, tasks, compare, portfolio, research } from './views.mjs';
+import { overview, opportunities, pipeline, tasks, compare, portfolio, research, headline } from './views.mjs';
+import { mapView, showMap, showMiniMap, locate } from './map.mjs';
 import { clients, transactions, calculators, calcResults, dealDetail, dealForm, CALC_DEFAULTS } from './agent.mjs';
 import * as D from './dialogs.mjs';
 
 const VIEWS = {
   overview: ['Overview', 'home', overview], tasks: ['Next actions', 'tasks', tasks],
   contacts: ['Clients', 'people', clients], transactions: ['Transactions', 'doc', transactions],
-  opportunities: ['Properties', 'building', opportunities], lab: ['Deal analysis', 'flask', lab],
+  opportunities: ['Properties', 'building', opportunities], map: ['Map', 'target', () => mapView(headline)], lab: ['Deal analysis', 'flask', lab],
   pipeline: ['Acquisitions', 'pipeline', pipeline], compare: ['Compare', 'compare', compare], portfolio: ['Portfolio', 'wallet', portfolio],
   calculators: ['Calculators', 'chart', calculators], research: ['Product research', 'book', research],
 };
 /** Navigation groups per workspace mode. */
 const NAV = {
-  agent: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Properties', ['opportunities', 'lab']], ['Tools', ['calculators']]],
-  investor: [['', ['overview', 'tasks']], ['Investing', ['opportunities', 'lab', 'pipeline', 'compare', 'portfolio']], ['Relationships', ['contacts']], ['Tools', ['calculators']]],
-  both: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Investing', ['opportunities', 'lab', 'pipeline', 'compare', 'portfolio']], ['Tools', ['calculators']]],
+  agent: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Properties', ['opportunities', 'map', 'lab']], ['Tools', ['calculators']]],
+  investor: [['', ['overview', 'tasks']], ['Investing', ['opportunities', 'map', 'lab', 'pipeline', 'compare', 'portfolio']], ['Relationships', ['contacts']], ['Tools', ['calculators']]],
+  both: [['', ['overview', 'tasks']], ['Clients & deals', ['contacts', 'transactions']], ['Investing', ['opportunities', 'map', 'lab', 'pipeline', 'compare', 'portfolio']], ['Tools', ['calculators']]],
 };
 const label = v => (v === 'contacts' && state.settings.mode === 'investor' ? 'Contacts' : VIEWS[v][0]);
 /** Phone bottom tab bar: four primary destinations per mode, everything else under More. */
@@ -53,8 +54,8 @@ Object.assign(ui, {
   view: 'overview', selected: state.properties[0]?.id, draft: null, labType: 'Rental', labTab: 'summary', dirty: false,
   filters: { strategy: 'All', city: 'All markets', stage: 'All stages', sort: 'recent', query: '', saved: false },
   taskFilter: 'open', researchFilter: 'All', compare: [],
-  clientFilter: { group: 'All', stage: 'All stages', query: '' }, openSections: new Set(), dealStage: '', acqStage: '', calcTab: 'payment', calc: structuredClone(CALC_DEFAULTS), newMenu: false,
-  offerTargets: { coc: 8, cashflow: 200, cap: 7, flipProfit: 30000, flipRoi: 20, brrrrCashflow: 150 },
+  clientFilter: { group: 'All', stage: 'All stages', query: '' }, mapFilter: 'All', openSections: new Set(), dealStage: '', acqStage: '', calcTab: 'payment', calc: structuredClone(CALC_DEFAULTS), newMenu: false,
+  offerTargets: { coc: 8, cashflow: 200, cap: 7, flipProfit: 30000, flipRoi: 20, brrrrCashflow: 150, wsProfit: 8000 },
 });
 
 function parseHash() {
@@ -68,7 +69,7 @@ function loadDraft() {
   ui.draft = withDefaults(p.assumptions);
   ui.labType = p.strategy;
   ui.dirty = false;
-  if (ui.labType === 'Flip' && ui.labTab === 'projection') ui.labTab = 'summary';
+  if (['Flip', 'Wholesale'].includes(ui.labType) && ui.labTab === 'projection') ui.labTab = 'summary';
 }
 
 function save(message) {
@@ -125,12 +126,15 @@ function render() {
   $('#content').innerHTML = VIEWS[ui.view][2]();
   if (ui.view === 'lab' && ui.draft) $('#lab-results').innerHTML = labResults();
   document.title = `${label(ui.view)} · Keyline`;
+  if (ui.view === 'map') showMap(headline);
+  if (ui.view === 'lab' && ui.labTab === 'research') showMiniMap(ui.selected);
   const pageKey = ui.view === 'lab' ? `lab/${ui.selected}` : ui.view;
   if (pageKey !== render.lastPage) { render.lastPage = pageKey; enter($('#content')); }
 }
 
 function refreshLab() {
   $('#lab-results').innerHTML = labResults();
+  if (ui.labTab === 'research') showMiniMap(ui.selected);
   $('#match-summary').innerHTML = matchSummary(currentProperty());
   const bar = $('#savebar');
   if (bar) { bar.classList.toggle('show', ui.dirty); $('#savebar-metric').textContent = liveMetric(); }
@@ -227,7 +231,7 @@ const ACTIONS = {
   'clear-filters': () => { Object.assign(ui.filters, { strategy: 'All', city: 'All markets', stage: 'All stages', saved: false, query: '' }); render(); },
   task: el => { const t = state.tasks.find(x => x.id === el.dataset.id); t.done = !t.done; if (t.done) log(`Completed: ${t.title}`); save(t.done ? 'Nice — action completed.' : 'Action reopened.'); render(); },
   'task-filter': el => { ui.taskFilter = el.dataset.value; render(); },
-  'lab-type': el => { ui.labType = el.dataset.value; if (ui.labType === 'Flip' && ui.labTab === 'projection') ui.labTab = 'summary'; ui.dirty = true; render(); },
+  'lab-type': el => { ui.labType = el.dataset.value; if (['Flip', 'Wholesale'].includes(ui.labType) && ui.labTab === 'projection') ui.labTab = 'summary'; ui.dirty = true; render(); },
   'lab-tab': el => { ui.labTab = el.dataset.value; $$('.tab').forEach(t => { t.classList.toggle('active', t === el); t.setAttribute('aria-selected', t === el); }); refreshLab(); },
   'save-analysis': saveAnalysis,
   'revert-analysis': () => { loadDraft(); render(); toast('Reverted to saved assumptions.'); },
@@ -267,6 +271,8 @@ const ACTIONS = {
   'new-task-deal': el => { const d = findDeal(el.dataset.id); D.taskForm(undefined, { deal: d.id, contact: d.client, property: d.property }); },
   'deal-stage-tab': el => { ui.dealStage = el.dataset.value; render(); },
   'acq-stage-tab': el => { ui.acqStage = el.dataset.value; render(); },
+  'map-filter': el => { ui.mapFilter = el.dataset.value; render(); },
+  locate: async el => { el.disabled = true; el.textContent = 'Locating…'; const ok = await locate(el.dataset.id); if (ok) log(`Located ${findProperty(el.dataset.id)?.address}`); render(); if (ok && ui.view === 'lab') refreshLab(); },
   'show-closed': () => { ui.showAllClosed = !ui.showAllClosed; render(); },
   'calc-tab': el => { ui.calcTab = el.dataset.value; render(); },
   'calc-reset': () => { ui.calc[ui.calcTab] = structuredClone(CALC_DEFAULTS[ui.calcTab]); render(); },

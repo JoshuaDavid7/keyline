@@ -1,11 +1,13 @@
 // Deal lab: editable assumptions on the left, live analysis on the right.
-import { analyze, scenario, project, brrrr, flip, maxOffer, sensitivity, compValue, withDefaults } from './finance.mjs';
+import { analyze, scenario, project, brrrr, flip, wholesale, maxOffer, sensitivity, compValue, withDefaults } from './finance.mjs';
 import { state, ui, STAGES, findContact } from './store.mjs';
 import { E, ico, money, pct, compact, count, tone, fmtDate, ring, isMobile } from './ui.mjs';
 import { areaChart, hbars, segBar } from './charts.mjs';
+import { researchTab } from './map.mjs';
 
 export const photoSrc = p => p.photoData || `assets/house-${p.photo || 1}.jpg`;
-export const strategyName = s => ({ Rental: 'Buy & hold', BRRRR: 'BRRRR', Flip: 'Fix & flip' }[s] || s);
+export const strategyName = s => ({ Rental: 'Buy & hold', BRRRR: 'BRRRR', Flip: 'Fix & flip', Wholesale: 'Wholesale' }[s] || s);
+const noHold = t => t === 'Flip' || t === 'Wholesale';
 export const currentProperty = () => state.properties.find(p => p.id === ui.selected) || state.properties[0];
 
 export const FIELDS = {
@@ -20,17 +22,20 @@ export const FIELDS = {
   refiClosing: ['Refi closing costs', '$', 0, 1e7], refiMonths: ['Months to refinance', 'mo', 0, 60],
   flipLoanPct: ['Loan (% of price)', '%', 0, 100], flipRate: ['Loan rate (interest-only)', '%', 0, 40], flipPoints: ['Lender points', '%', 0, 20],
   holding: ['Monthly carry costs³', '$', 0, 1e7], holdMonths: ['Holding period', 'mo', 0, 120],
+  assignFee: ['Your assignment fee', '$', 0, 1e7], wsRule: ['Buyer rule (% of ARV)', '%', 0, 100], emd: ['Earnest money deposit', '$', 0, 1e7], wsCosts: ['Your costs (marketing, title)', '$', 0, 1e7],
 };
 
 const SECTIONS = {
   Rental: [['Acquisition', ['price', 'closing', 'rehab', 'rent', 'arv']], ['Financing', ['down', 'rate', 'years', 'vacancy']], ['Operating', ['taxes', 'insurance', 'management', 'maintenance', 'capex', 'hoa', 'utilities']], ['Long-term hold', ['appreciation', 'rentGrowth', 'expenseGrowth', 'holdYears', 'selling']]],
   BRRRR: [['Buy & rehab', ['price', 'closing', 'rehab', 'arv', 'rent']], ['Purchase financing', ['down', 'rate', 'years', 'vacancy']], ['Refinance', ['refiLtv', 'refiRate', 'refiYears', 'refiClosing', 'refiMonths']], ['Operating', ['taxes', 'insurance', 'management', 'maintenance', 'capex', 'hoa', 'utilities']]],
   Flip: [['Acquisition', ['price', 'closing', 'rehab', 'arv']], ['Financing', ['flipLoanPct', 'flipRate', 'flipPoints']], ['Exit & carry', ['selling', 'holding', 'holdMonths']]],
+  Wholesale: [['The deal', ['price', 'arv', 'rehab']], ['Your terms', ['assignFee', 'wsRule', 'emd', 'wsCosts']]],
 };
 const FOOTNOTES = {
   Rental: '¹ Share of rent after vacancy. ² Share of gross scheduled rent. Property value in the projection starts at the after-repair value.',
   BRRRR: '¹ Share of rent after vacancy. ² Share of gross scheduled rent. Original loan payments before the refinance are counted as cash in.',
   Flip: '³ Taxes, insurance, utilities and other carry. Loan interest and points are modeled separately when a loan is entered.',
+  Wholesale: 'Purchase price is your contract price with the seller. Your buyer\'s ceiling is ARV × their rule − repairs; your fee comes out of the spread between that ceiling and your contract price.',
 };
 
 function field(key) {
@@ -48,7 +53,7 @@ export function lab() {
   <div class="savebar m-only ${ui.dirty ? 'show' : ''}" id="savebar"><div><small>Unsaved changes</small><b id="savebar-metric">${E(liveMetric())}</b></div><button class="button" data-action="revert-analysis">Revert</button><button class="button primary" data-action="save-analysis">Save</button></div>
   <div class="page-heading d-flex"><div class="deal-head"><button class="deal-thumb-btn" data-action="photo" data-id="${p.id}" title="Change photo"><img class="deal-thumb" src="${photoSrc(p)}" alt="Photo of ${E(p.address)}"><span>${ico('photo')}</span></button><div><h1>${E(p.address)}</h1><p>${E(p.city)} · ${E(p.type)} · ${p.beds} bd · ${p.baths} ba · ${count(p.sqft)} sqft${p.year ? ' · built ' + p.year : ''}</p></div></div>
   <div class="button-row"><button class="button" data-action="edit-property" data-id="${p.id}">${ico('edit')}Edit</button><button class="button" data-action="brief" data-id="${p.id}">${ico('print')}Deal brief</button><button class="icon-button bordered" data-action="duplicate" data-id="${p.id}" title="Duplicate property" aria-label="Duplicate property">${ico('copy')}</button><button class="icon-button bordered danger" data-action="delete-property" data-id="${p.id}" title="Delete property" aria-label="Delete property">${ico('trash')}</button></div></div>
-  <div class="deal-top"><div class="filters" role="group" aria-label="Strategy">${['Rental', 'BRRRR', 'Flip'].map(s => `<button class="filter ${t === s ? 'active' : ''}" data-action="lab-type" data-value="${s}" aria-pressed="${t === s}">${strategyName(s)}</button>`).join('')}</div>
+  <div class="deal-top"><div class="filters" role="group" aria-label="Strategy">${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<button class="filter ${t === s ? 'active' : ''}" data-action="lab-type" data-value="${s}" aria-pressed="${t === s}">${strategyName(s)}</button>`).join('')}</div>
   <div class="button-row"><select class="select d-only" id="property-select" aria-label="Select property to analyze">${state.properties.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${E(x.address)}</option>`).join('')}</select><button class="button d-only" data-action="revert-analysis" title="Discard unsaved changes">${ico('refresh')}<span class="hide-sm">Revert</span></button><button class="button primary d-only" data-action="save-analysis">${ico('check')}Save</button></div></div>
   <div class="deal-layout"><form class="card deal-inputs" id="assumption-form" novalidate><div class="inputs-title m-only">Assumptions<small>Tap a group to edit</small></div>${SECTIONS[t].map(([title, keys]) => `<details class="form-section" data-section="${title}" ${!isMobile() || ui.openSections.has(title) ? 'open' : ''}><summary><h3>${title}</h3><span class="sum-meta" data-summary="${title}">${sectionSummary(keys)}</span>${ico('arrow')}</summary><div class="inputs">${keys.map(field).join('')}${t === 'Flip' && title === 'Financing' ? `<label class="check-label"><input type="checkbox" id="rehab-financed" ${ui.draft.flipRehabFinanced ? 'checked' : ''}> Lender also funds renovation</label>` : ''}</div></details>`).join('')}<p class="micro muted form-foot">${FOOTNOTES[t]}</p></form>
   <div>${whatIf(p, t)}<div class="tabs" role="tablist">${tabs(t).map(([k, label]) => `<button role="tab" class="tab ${ui.labTab === k ? 'active' : ''}" aria-selected="${ui.labTab === k}" data-action="lab-tab" data-value="${k}">${label}</button>`).join('')}</div><div id="lab-results"></div></div></div>
@@ -58,8 +63,8 @@ export function lab() {
 }
 
 // ---------- What-if sliders ----------
-const SLIDERS = { Rental: ['price', 'rent', 'rate', 'down'], BRRRR: ['price', 'rehab', 'arv', 'refiLtv'], Flip: ['price', 'rehab', 'arv', 'holdMonths'] };
-const SLIDER_LABEL = { price: 'Purchase price', rent: 'Monthly rent', rate: 'Interest rate', down: 'Down payment', rehab: 'Renovation', arv: 'After-repair value', refiLtv: 'Refinance LTV', holdMonths: 'Months to sell' };
+const SLIDERS = { Rental: ['price', 'rent', 'rate', 'down'], BRRRR: ['price', 'rehab', 'arv', 'refiLtv'], Flip: ['price', 'rehab', 'arv', 'holdMonths'], Wholesale: ['price', 'arv', 'rehab', 'assignFee'] };
+const SLIDER_LABEL = { price: 'Purchase price', rent: 'Monthly rent', rate: 'Interest rate', down: 'Down payment', rehab: 'Renovation', arv: 'After-repair value', refiLtv: 'Refinance LTV', holdMonths: 'Months to sell', assignFee: 'Assignment fee' };
 export function sliderFmt(key, v) {
   if (key === 'rate') return `${(+v).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}%`;
   if (key === 'down' || key === 'refiLtv') return `${Math.round(v)}%`;
@@ -78,6 +83,7 @@ export function sliderRange(key, saved, current) {
     case 'down': return r(0, 100, 5);
     case 'refiLtv': return r(50, 85, 1);
     case 'holdMonths': return r(1, 24, 1);
+    case 'assignFee': return r(0, Math.max(30000, Math.round(saved * 2 / 500) * 500), 500);
     default: return r(0, saved * 2 || 100, 1);
   }
 }
@@ -101,11 +107,12 @@ export function liveMetric() {
   if (!ui.draft) return '';
   const d = withDefaults(ui.draft);
   if (ui.labType === 'Flip') { const f = flip(d); return `Profit ${money(f.profit)} · ${pct(f.roi)} on cash`; }
+  if (ui.labType === 'Wholesale') { const w = wholesale(d); return `Net fee ${money(w.profit)} · max offer ${money(w.mao)}`; }
   if (ui.labType === 'BRRRR') { const b = brrrr(d); return `${money(b.monthly)}/mo after refi · ${money(Math.max(0, b.cashLeft))} left in`; }
   const a = analyze(d); return `${money(a.monthly)}/mo · ${pct(a.coc)} cash-on-cash`;
 }
 
-const tabs = t => [['summary', 'Summary'], ...(t !== 'Flip' ? [['projection', 'Projection']] : []), ['sensitivity', 'Sensitivity'], ['offer', 'Offer calculator'], ['comps', 'Comps']];
+const tabs = t => [['summary', 'Summary'], ...(!noHold(t) ? [['projection', 'Projection']] : []), ['sensitivity', 'Sensitivity'], ['offer', 'Offer calculator'], ['comps', 'Comps'], ['research', 'Map & research']];
 
 export function stageTag(stage) {
   return `<span class="tag ${stage === 'Offer' ? 'amber' : stage === 'Due diligence' ? 'blue' : stage === 'Closed' ? 'gray' : ''}">${E(stage)}</span>`;
@@ -139,7 +146,7 @@ export function matchSummary(p) {
   if (!c || c.role === 'Agent') return '';
   const a = analyze(ui.view === 'lab' && ui.draft ? ui.draft : p.assumptions);
   const checks = [['Budget', p.assumptions.price <= c.budget, `${money(c.budget)} max`], ['Market', !!c.market && p.city.toLowerCase().includes(c.market.toLowerCase()), c.market || '—'], ['Strategy', p.strategy === c.strategy, strategyName(c.strategy)]];
-  if (c.strategy !== 'Flip') checks.push(['Cash-on-cash', a.coc != null && a.coc >= c.minCoc, `${a.coc == null ? 'undefined' : a.coc.toFixed(2) + '%'} vs ${c.minCoc}% target`]);
+  if (!['Flip', 'Wholesale'].includes(c.strategy)) checks.push(['Cash-on-cash', a.coc != null && a.coc >= c.minCoc, `${a.coc == null ? 'undefined' : a.coc.toFixed(2) + '%'} vs ${c.minCoc}% target`]);
   return `<div class="match"><strong>${E(c.name)} · Criteria check</strong>${checks.map(([label, ok, text]) => `<span class="tag ${ok ? '' : 'amber'}" style="margin:5px 5px 0 0">${ok ? 'Meets' : 'Review'} ${label.toLowerCase()}: ${E(text)}</span>`).join('')}<p class="micro muted" style="margin-top:8px">Entered preferences compared with the current analysis. Not an investment recommendation.</p></div>`;
 }
 
@@ -151,15 +158,29 @@ const chip = (label, value, ok, hint) => `<div class="screen-chip ${ok == null ?
 export function labResults() {
   const d = withDefaults(ui.draft), t = ui.labType;
   switch (ui.labTab) {
-    case 'projection': return t === 'Flip' ? summary(d, t) : projectionTab(d, t);
+    case 'projection': return noHold(t) ? summary(d, t) : projectionTab(d, t);
     case 'sensitivity': return sensitivityTab(d, t);
     case 'offer': return offerTab(d, t);
     case 'comps': return compsTab(d);
+    case 'research': return researchTab(currentProperty());
     default: return summary(d, t);
   }
 }
 
+function wholesaleSummary(d, t) {
+  const w = wholesale(d);
+  const buyerRoom = Math.max(0, d.arv - d.price - w.fee - d.rehab);
+  return `<div class="deal-stats">${tile('Max allowable offer', money(w.mao), `ARV × ${d.wsRule}% − repairs − your fee`, true)}${tile('Your net fee', money(w.profit), w.roi == null ? 'After your costs' : `${pct(w.roi, 0)} on ${money(w.atRisk)} at risk`, false, tone(w.profit))}${tile('Spread', money(w.spread), w.works ? 'Covers your full fee' : `Short of your fee by ${money(Math.max(0, d.assignFee - w.spread))}`, false, tone(w.spread))}</div>
+  ${math(`MAO = ${money(d.arv)} × ${d.wsRule}% − ${money(d.rehab)} − ${money(d.assignFee)} = ${money(w.mao)} &nbsp;·&nbsp; spread = buyer ceiling ${money(w.buyerMax)} − contract ${money(d.price)} = ${money(w.spread)}`)}
+  <div class="ws-verdict ${w.works ? 'good' : 'bad'}">${ico(w.works ? 'check' : 'warn')}<div><b>${w.works ? 'This deal works for a wholesale.' : 'Renegotiate before you assign.'}</b><span>${w.works ? `Your contract is ${money(w.mao - d.price)} under your max offer, so the buyer can pay your full ${money(d.assignFee)} fee and still meet their ${d.wsRule}% rule.` : `Lower the contract price by ${money(w.cut)} (to ${money(w.mao)}) to keep your full ${money(d.assignFee)} fee. At today's price you'd net ${money(w.profit)}.`}</span></div></div>
+  <div class="card rent-split"><div class="section-heading"><div><h2>Where the after-repair value goes</h2><p class="micro muted">${money(d.arv)} ARV · hover or tap a segment</p></div></div>${segBar([{ label: 'Your assignment fee', value: w.fee }, { label: 'Contract price to seller', value: d.price }, { label: 'Repairs', value: d.rehab }, { label: "Buyer's costs and profit", value: buyerRoom }], { format: money, title: 'After-repair value' })}</div>
+  <div class="card"><div class="section-heading"><h2>Assignment math</h2><span class="tag">Entered assumptions</span></div><div class="breakdown"><div class="ledger">${ledgerRow('After-repair value', d.arv)}${ledgerRow(`Buyer ceiling at ${d.wsRule}%`, d.arv * d.wsRule / 100, true)}${ledgerRow('Repairs', -d.rehab)}${ledgerRow('Most a buyer will pay', w.buyerMax, true)}${ledgerRow('Your contract price', -d.price)}${ledgerRow('Spread', w.spread, true)}${ledgerRow('Assignment fee you collect', w.fee)}${ledgerRow('Your costs', -d.wsCosts)}${ledgerRow('Net to you', w.profit, true)}</div>
+  <div><h3 class="viz-title">What your buyer sees</h3><div class="screens">${chip("Buyer's all-in price", money(w.buyerPrice), w.buyerPrice <= w.buyerMax, 'Contract price + your fee')}${chip("Buyer's est. flip profit", money(w.buyerProfit), w.buyerProfit > 0, 'Uses the flip assumptions: closing, carry and selling costs')}${chip('Price / ARV', pct(w.priceToArv, 0), w.priceToArv != null && w.priceToArv <= 60, 'Your contract price as a share of ARV')}${chip('Cash at risk', money(w.atRisk), null, 'Earnest money + your costs')}</div>
+  <p class="micro muted" style="margin-top:12px;line-height:1.7">Assignment rules vary by state and contract. Disclose your role, use an assignable contract, and confirm local licensing rules for wholesaling.</p></div></div></div>${scenarios(d, t)}${evidence(t)}`;
+}
+
 function summary(d, t) {
+  if (t === 'Wholesale') return wholesaleSummary(d, t);
   const a = analyze(d);
   if (t === 'Flip') {
     const f = flip(d);
@@ -188,11 +209,12 @@ function scenarios(d, t) {
   const rows = ['downside', 'base', 'upside'].map(k => {
     const s = scenario(d, k), a = analyze(s);
     if (t === 'Flip') { const f = flip(s); return [k, money(f.profit), pct(f.roi), `${s.holdMonths} months`, f.profit]; }
+    if (t === 'Wholesale') { const w = wholesale(s); return [k, money(w.profit), money(w.spread), money(w.mao), w.profit]; }
     if (t === 'BRRRR') { const b = brrrr(s); return [k, money(b.monthly), b.infinite ? '∞' : pct(b.coc), money(Math.max(0, b.cashLeft)), b.monthly]; }
     return [k, money(a.monthly), pct(a.coc), pct(a.capRate), a.monthly];
   });
-  const heads = t === 'Flip' ? ['Project profit', 'Return on cash', 'Holding period'] : t === 'BRRRR' ? ['Cash flow after refi', 'Cash-on-cash', 'Cash left in deal'] : ['Monthly cash flow', 'Cash-on-cash', 'Cap rate'];
-  return `<div class="card" style="margin-top:20px"><div class="section-heading"><h2>Scenarios</h2><span class="small muted">Scenario analysis</span></div><table class="scenario-table"><thead><tr><th>Scenario</th>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(([k, v1, v2, v3, raw]) => `<tr class="${k === 'base' ? 'base' : ''}"><td>${k[0].toUpperCase() + k.slice(1)}</td><td class="${tone(raw)}">${v1}</td><td>${v2}</td><td>${v3}</td></tr>`).join('')}</tbody></table><p class="micro muted" style="margin-top:13px;line-height:1.8">${t === 'Flip' ? 'Downside: sale price −10%, renovation +15%, holding +2 months. Upside: sale price +5%.' : 'Downside: rent −10%, vacancy +3 pts, insurance +15%, renovation +15%' + (t === 'BRRRR' ? ', ARV −10%' : '') + '. Upside: rent +5%, vacancy −1 pt' + (t === 'BRRRR' ? ', ARV +5%' : '') + '.'} Other assumptions stay fixed.</p></div>`;
+  const heads = t === 'Wholesale' ? ['Your net fee', 'Spread', 'Max offer'] : t === 'Flip' ? ['Project profit', 'Return on cash', 'Holding period'] : t === 'BRRRR' ? ['Cash flow after refi', 'Cash-on-cash', 'Cash left in deal'] : ['Monthly cash flow', 'Cash-on-cash', 'Cap rate'];
+  return `<div class="card" style="margin-top:20px"><div class="section-heading"><h2>Scenarios</h2><span class="small muted">Scenario analysis</span></div><table class="scenario-table"><thead><tr><th>Scenario</th>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(([k, v1, v2, v3, raw]) => `<tr class="${k === 'base' ? 'base' : ''}"><td>${k[0].toUpperCase() + k.slice(1)}</td><td class="${tone(raw)}">${v1}</td><td>${v2}</td><td>${v3}</td></tr>`).join('')}</tbody></table><p class="micro muted" style="margin-top:13px;line-height:1.8">${t === 'Wholesale' ? 'Downside: ARV −10%, repairs +15%. Upside: ARV +5%.' : t === 'Flip' ? 'Downside: sale price −10%, renovation +15%, holding +2 months. Upside: sale price +5%.' : 'Downside: rent −10%, vacancy +3 pts, insurance +15%, renovation +15%' + (t === 'BRRRR' ? ', ARV −10%' : '') + '. Upside: rent +5%, vacancy −1 pt' + (t === 'BRRRR' ? ', ARV +5%' : '') + '.'} Other assumptions stay fixed.</p></div>`;
 }
 
 function evidence(t) {
@@ -218,12 +240,12 @@ function brrrrAsRental(d) {
 }
 
 function sensitivityTab(d, t) {
-  const kind = t === 'Flip' ? 'flipProfit' : t === 'BRRRR' ? 'brrrrCashflow' : 'cashflow';
+  const kind = t === 'Wholesale' ? 'wsProfit' : t === 'Flip' ? 'flipProfit' : t === 'BRRRR' ? 'brrrrCashflow' : 'cashflow';
   const s = sensitivity(d, kind);
   const flat = s.grid.flat().filter(v => v != null);
   const max = Math.max(...flat.map(Math.abs), 1);
   const fmt = v => money(v);
-  return `<div class="card"><div class="section-heading"><h2>Two-way sensitivity</h2><span class="small muted">${t === 'Flip' ? 'Project profit' : 'Monthly cash flow'}</span></div>
+  return `<div class="card"><div class="section-heading"><h2>Two-way sensitivity</h2><span class="small muted">${t === 'Wholesale' ? 'Your net fee' : t === 'Flip' ? 'Project profit' : 'Monthly cash flow'}</span></div>
   <p class="small muted">Rows change the purchase price; columns change ${s.colKey === 'arv' ? 'the after-repair sale value' : 'monthly rent'}. Every other assumption stays fixed. The highlighted cell is your current case.</p>
   <div class="table-wrap" style="margin-top:16px"><table class="heat"><thead><tr><th>Price ↓ · ${s.colKey === 'arv' ? 'ARV' : 'Rent'} →</th>${s.steps.map(c => `<th>${c > 0 ? '+' : ''}${c}%<small>${money(d[s.colKey] * (1 + c / 100))}</small></th>`).join('')}</tr></thead><tbody>${s.grid.map((row, i) => `<tr><th>${s.steps[i] > 0 ? '+' : ''}${s.steps[i]}%<small>${money(d.price * (1 + s.steps[i] / 100))}</small></th>${row.map((v, j) => `<td class="${i === 2 && j === 2 ? 'current' : ''}" style="background:${v >= 0 ? `rgba(40,101,78,${0.08 + 0.5 * Math.abs(v) / max})` : `rgba(175,76,60,${0.08 + 0.5 * Math.abs(v) / max})`}">${fmt(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>${scenarios(d, t)}`;
 }
@@ -231,7 +253,9 @@ function sensitivityTab(d, t) {
 function offerTab(d, t) {
   const targets = ui.offerTargets;
   const a = analyze(d);
-  const rows = t === 'Flip'
+  const rows = t === 'Wholesale'
+    ? [['Minimum net fee', 'wsProfit', targets.wsProfit, '$']]
+    : t === 'Flip'
     ? [['Minimum profit', 'flipProfit', targets.flipProfit, '$'], ['Minimum return on cash', 'flipRoi', targets.flipRoi, '%']]
     : t === 'BRRRR'
       ? [['Minimum cash flow after refi', 'brrrrCashflow', targets.brrrrCashflow, '$/mo'], ['Minimum cash-on-cash (before refi)', 'coc', targets.coc, '%']]
@@ -249,7 +273,8 @@ function compsTab(d) {
   const cv = compValue(p.comps || [], p.sqft);
   return `<div class="card"><div class="section-heading"><h2>Comparable sales</h2><span class="small muted">${(p.comps || []).length} sales entered</span></div>
   ${cv ? `<div class="deal-stats">${tile('Median $ / sqft', money(cv.median), `Range ${money(cv.low)} – ${money(cv.high)}`, true)}${tile('Suggested value', money(cv.value), `${count(p.sqft)} sqft × median`)}${tile('Your ARV', money(d.arv), cv.value ? `${pct((d.arv / cv.value - 1) * 100)} vs comps` : '')}</div><button class="button" data-action="use-comp-value" data-value="${Math.round(cv.value / 1000) * 1000}">${ico('check')}Use ${money(Math.round(cv.value / 1000) * 1000)} as after-repair value</button>` : '<p class="small muted">Add recent nearby sales of similar, renovated properties to estimate the after-repair value.</p>'}
-  <div class="table-wrap" style="margin-top:18px"><table class="data-table"><thead><tr><th>Address</th><th>Sold</th><th>Price</th><th>Sqft</th><th>$ / sqft</th><th></th></tr></thead><tbody>${(p.comps || []).map(c => `<tr><td>${E(c.address)}</td><td>${fmtDate(c.date)}</td><td>${money(c.price)}</td><td>${count(c.sqft)}</td><td>${money(c.price / c.sqft)}</td><td><button class="icon-button" data-action="delete-comp" data-id="${c.id}" aria-label="Remove ${E(c.address)}">${ico('trash')}</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No comparable sales yet.</td></tr>'}</tbody></table></div>
+  <div class="m-only m-list comp-list">${(p.comps || []).map(c => `<div class="m-row comp-row"><span class="m-row-main"><b>${E(c.address)}</b><small>Sold ${fmtDate(c.date) || '—'} · ${count(c.sqft)} sqft</small></span><span class="m-row-side"><b>${money(c.price)}</b><small>${money(c.price / c.sqft)}/sqft</small></span><button class="icon-button" data-action="delete-comp" data-id="${c.id}" aria-label="Remove ${E(c.address)}">${ico('trash')}</button></div>`).join('') || '<p class="empty-cell">No comparable sales yet.</p>'}</div>
+  <div class="table-wrap d-only" style="margin-top:18px"><table class="data-table"><thead><tr><th>Address</th><th>Sold</th><th>Price</th><th>Sqft</th><th>$ / sqft</th><th></th></tr></thead><tbody>${(p.comps || []).map(c => `<tr><td>${E(c.address)}</td><td>${fmtDate(c.date)}</td><td>${money(c.price)}</td><td>${count(c.sqft)}</td><td>${money(c.price / c.sqft)}</td><td><button class="icon-button" data-action="delete-comp" data-id="${c.id}" aria-label="Remove ${E(c.address)}">${ico('trash')}</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No comparable sales yet.</td></tr>'}</tbody></table></div>
   <form id="comp-form" class="comp-form"><input class="field" name="address" placeholder="Address" required maxlength="160"><input class="field" name="price" type="number" min="1" step="any" placeholder="Sale price" required><input class="field" name="sqft" type="number" min="1" step="any" placeholder="Sqft" required><input class="field" name="date" type="date" max="${new Date().toISOString().slice(0, 10)}"><button class="button primary" type="submit">${ico('plus')}Add comp</button></form>
   <p class="micro muted" style="margin-top:12px">Comparable sales are entered by you; no MLS or public-records feed is connected.</p></div>`;
 }
