@@ -12,7 +12,44 @@ export const DEFAULTS = {
   flipLoanPct: 0, flipRehabFinanced: 0, flipRate: 11, flipPoints: 2,
   // Wholesale (assignment of contract)
   assignFee: 10000, wsRule: 70, wsCosts: 1500, emd: 1000,
+  // Purchase loan type (index into LOAN_TYPES), interest-only years, seller-financing balloon, points on the loan
+  loanType: 0, ioYears: 10, balloonYears: 5, loanPoints: 0,
+  // Short-term (nightly) rental income model, used when incomeType = 1
+  incomeType: 0, adr: 165, occupancy: 65, cleaningFee: 120, avgStay: 3, platformFee: 3, strMgmt: 20, strSupplies: 250, furnishing: 15000,
 };
+export const INCOME_TYPES = ['Long-term lease', 'Short-term (nightly)'];
+
+/**
+ * Short-term rental: turn nightly rate × occupancy (+ cleaning fees − platform fee) into an equivalent monthly rent,
+ * with STR management, supplies and furnishing replacing the long-term assumptions. Long-term input passes through.
+ */
+export function strAdjust(a) {
+  if (Math.round(a.incomeType || 0) !== 1) return a;
+  const nights = 365 / 12 * a.occupancy / 100;
+  const stays = a.avgStay > 0 ? nights / a.avgStay : 0;
+  const gross = a.adr * nights + a.cleaningFee * stays;
+  const net = gross * (1 - a.platformFee / 100);
+  return { ...a, rent: net, vacancy: 0, management: a.strMgmt, utilities: a.utilities + a.strSupplies, rehab: a.rehab + a.furnishing, str: { nights, stays, gross, net, fees: gross - net } };
+}
+export const LOAN_TYPES = ['Conventional', 'Interest-only (DSCR)', 'Seller financing', 'Private / hard money', 'All cash'];
+
+/**
+ * Purchase-loan terms for an assumption set. Returns the principal, points, the payment in month m (1-based)
+ * and the balance after m payments. A `loanAmount` override is always a conventional amortizing loan.
+ */
+export function loanTerms(a) {
+  const type = a.loanAmount != null ? 0 : Math.round(a.loanType || 0);
+  const principal = type === 4 ? 0 : a.loanAmount != null ? a.loanAmount : a.price * (1 - a.down / 100);
+  const io = principal * a.rate / 1200;
+  const ioMonths = Math.min(a.years, Math.max(0, a.ioYears || 0)) * 12;
+  const restYears = Math.max(1, a.years - ioMonths / 12);
+  const amort = payment(principal, a.rate, a.years), afterIo = payment(principal, a.rate, restYears);
+  const monthlyAt = m => (principal <= 0 ? 0 : type === 3 ? io : type === 1 ? (m <= ioMonths ? io : afterIo) : amort);
+  const balanceAt = m => (principal <= 0 ? 0 : type === 3 ? principal : type === 1 ? (m <= ioMonths ? principal : balanceAfter(principal, a.rate, restYears, m - ioMonths)) : balanceAfter(principal, a.rate, a.years, m));
+  const points = principal * (a.loanPoints || 0) / 100;
+  const balloon = type === 2 ? { month: (a.balloonYears || 0) * 12, amount: balanceAt((a.balloonYears || 0) * 12) } : null;
+  return { type, principal, points, monthlyAt, balanceAt, balloon, ioMonths: type === 1 ? ioMonths : type === 3 ? Infinity : 0 };
+}
 
 /** Fill in any assumption that is missing (older saved records) with defaults. */
 export function withDefaults(a) {
@@ -38,10 +75,12 @@ export function balanceAfter(principal, annualRatePct, years, months) {
   return Math.max(0, principal * g - pmt * (g - 1) / r);
 }
 
-export function analyze(a) {
+export function analyze(input) {
+  const a = strAdjust(input);
   // loanAmount / cashIn are optional overrides (used to model a BRRRR deal after its refinance).
-  const principal = a.loanAmount != null ? a.loanAmount : a.price * (1 - a.down / 100);
-  const debtMonthly = payment(principal, a.rate, a.years);
+  const loan = loanTerms(a);
+  const principal = loan.principal;
+  const debtMonthly = loan.monthlyAt(1);
   const gross = a.rent * 12;
   const vacancyLoss = gross * a.vacancy / 100;
   const income = gross - vacancyLoss;
@@ -52,13 +91,13 @@ export function analyze(a) {
   const noi = income - operating;
   const debt = debtMonthly * 12;
   const cashflow = noi - debt - capex;
-  const cash = a.cashIn != null ? a.cashIn : a.price * a.down / 100 + a.closing + a.rehab;
+  const cash = a.cashIn != null ? a.cashIn : a.price - principal + a.closing + a.rehab + loan.points;
   const saleCosts = a.arv * a.selling / 100;
   const holding = a.holding * a.holdMonths;
   const flipCost = a.price + a.closing + a.rehab + holding + saleCosts;
   const flipProfit = a.arv - flipCost;
   return {
-    principal, debtMonthly, gross, vacancyLoss, income, management, maintenance, capex, operating, noi, debt, cashflow,
+    principal, debtMonthly, points: loan.points, balloon: loan.balloon, loanType: loan.type, gross, vacancyLoss, income, management, maintenance, capex, operating, noi, debt, cashflow,
     monthly: cashflow / 12, cash,
     capRate: noi / a.price * 100,
     coc: cash > 0 ? cashflow / cash * 100 : null,
@@ -70,12 +109,13 @@ export function analyze(a) {
     grm: gross > 0 ? a.price / gross : null,
     breakEven: gross > 0 ? (operating + debt + capex) / gross * 100 : null,
     rule70: a.arv * 0.7 - a.rehab,
+    str: a.str || null,
   };
 }
 
 export function scenario(a, kind) {
-  if (kind === 'downside') return { ...a, rent: a.rent * .9, vacancy: Math.min(100, a.vacancy + 3), insurance: a.insurance * 1.15, rehab: a.rehab * 1.15, arv: a.arv * .9, holdMonths: a.holdMonths + 2 };
-  if (kind === 'upside') return { ...a, rent: a.rent * 1.05, vacancy: Math.max(0, a.vacancy - 1), arv: a.arv * 1.05 };
+  if (kind === 'downside') return { ...a, adr: a.adr * .9, occupancy: Math.max(0, a.occupancy - 5), rent: a.rent * .9, vacancy: Math.min(100, a.vacancy + 3), insurance: a.insurance * 1.15, rehab: a.rehab * 1.15, arv: a.arv * .9, holdMonths: a.holdMonths + 2 };
+  if (kind === 'upside') return { ...a, adr: a.adr * 1.05, rent: a.rent * 1.05, vacancy: Math.max(0, a.vacancy - 1), arv: a.arv * 1.05 };
   return { ...a };
 }
 
@@ -99,9 +139,10 @@ export function irr(flows) {
  * with `selling`% sale costs. Returns rows, IRR, equity multiple and total profit (before income tax).
  */
 export function project(input, years) {
-  const a = withDefaults(input);
+  const a = strAdjust(withDefaults(input));
   const n = Math.max(1, Math.round(years ?? a.holdYears));
   const base = analyze(a);
+  const loan = loanTerms(a);
   const startValue = a.arv > 0 ? a.arv : a.price;
   const rows = [];
   let cumulative = 0;
@@ -114,11 +155,13 @@ export function project(input, years) {
     const capex = gross * a.capex / 100;
     const fixed = (a.taxes + a.insurance + a.hoa * 12 + a.utilities * 12) * eg;
     const noi = income - fixed - management - maintenance;
-    const cashflow = noi - base.debt - capex;
-    const balance = balanceAfter(base.principal, a.rate, a.years, y * 12);
+    let debt = 0;
+    for (let m = (y - 1) * 12 + 1; m <= y * 12; m++) debt += loan.monthlyAt(m);
+    const cashflow = noi - debt - capex;
+    const balance = loan.balanceAt(y * 12);
     const value = startValue * Math.pow(1 + a.appreciation / 100, y);
     cumulative += cashflow;
-    rows.push({ year: y, gross, noi, debt: base.debt, cashflow, cumulative, balance, value, equity: value - balance, principalPaid: base.principal - balance });
+    rows.push({ year: y, gross, noi, debt, cashflow, cumulative, balance, value, equity: value - balance, principalPaid: base.principal - balance });
   }
   const last = rows[n - 1];
   const saleProceeds = last.value * (1 - a.selling / 100) - last.balance;
@@ -137,8 +180,10 @@ export function project(input, years) {
 export function brrrr(input) {
   const a = withDefaults(input);
   const base = analyze(a);
-  const payoff = balanceAfter(base.principal, a.rate, a.years, a.refiMonths);
-  const carry = base.debtMonthly * a.refiMonths; // original loan payments made before the refinance
+  const loan = loanTerms(a);
+  const payoff = loan.balanceAt(a.refiMonths);
+  let carry = 0; // original loan payments made before the refinance
+  for (let m = 1; m <= a.refiMonths; m++) carry += loan.monthlyAt(m);
   const newLoan = a.arv * a.refiLtv / 100;
   const cashOut = newLoan - payoff - a.refiClosing;
   const totalIn = base.cash + carry;
@@ -225,7 +270,7 @@ export function maxOffer(input, kind, target) {
 /** Two-way sensitivity grid: price change (rows) x rent or ARV change (columns). */
 export function sensitivity(input, kind, steps = [-10, -5, 0, 5, 10]) {
   const a = withDefaults(input);
-  const colKey = kind.startsWith('flip') || kind.startsWith('ws') ? 'arv' : 'rent';
+  const colKey = kind.startsWith('flip') || kind.startsWith('ws') ? 'arv' : Math.round(a.incomeType || 0) === 1 ? 'adr' : 'rent';
   return {
     colKey, steps,
     grid: steps.map(dp => steps.map(dc => metric({ ...a, price: a.price * (1 + dp / 100), [colKey]: a[colKey] * (1 + dc / 100) }, kind))),
@@ -305,4 +350,56 @@ export function commission(c) {
   const brokerage = afterReferral - agent;
   const net = agent - (c.fee || 0);
   return { gross, referral, brokerage, agent, net };
+}
+
+/** First day of the cap year that contains `iso`, for a cap year starting on `anniversary` (MM-DD). */
+export function capYearStart(iso, anniversary = '01-01') {
+  const y = +iso.slice(0, 4), start = `${y}-${anniversary}`;
+  return iso >= start ? start : `${y - 1}-${anniversary}`;
+}
+
+/**
+ * Apply a commission plan across deals in date order.
+ * deals: [{ id, price, ratePct, referralPct, splitPct, fee, date }]; plan: { cap, capSplitPct, teamPct, anniversary }.
+ * Before the cap the brokerage keeps (100 − splitPct)% of GCI; once it has collected `cap` in a cap year,
+ * it keeps (100 − capSplitPct)%. A team split is taken from the agent's share, then the flat fee.
+ */
+export function applyPlan(deals, plan = {}) {
+  const cap = plan.cap || 0, capSplit = plan.capSplitPct ?? 100, teamPct = plan.teamPct || 0;
+  const byDeal = new Map(), paid = {};
+  for (const d of [...deals].sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
+    const gross = d.price * d.ratePct / 100;
+    const referral = gross * (d.referralPct || 0) / 100;
+    const gci = gross - referral;
+    const rate = (100 - d.splitPct) / 100, capRate = (100 - capSplit) / 100;
+    const yr = capYearStart(d.date || '9999-12-31', plan.anniversary || '01-01');
+    const before = paid[yr] || 0;
+    let brokerage, toward = 0;
+    if (cap > 0) {
+      const room = Math.max(0, cap - before), full = gci * rate;
+      if (full <= room) { brokerage = full; toward = full; }
+      else { const atPre = rate > 0 ? room / rate : gci; brokerage = room + (gci - atPre) * capRate; toward = room; }
+      paid[yr] = before + toward;
+    } else brokerage = gci * rate;
+    const agent = gci - brokerage, team = agent * teamPct / 100, fee = d.fee || 0;
+    byDeal.set(d.id, { gross, referral, gci, brokerage, agent, team, fee, net: agent - team - fee, capYear: yr, capBefore: before, capAfter: paid[yr] || 0, capped: cap > 0 && before >= cap, crossesCap: cap > 0 && before < cap && (paid[yr] || 0) >= cap });
+  }
+  return { byDeal, paid };
+}
+
+/**
+ * Refinance an existing loan. Cash-out: new loan = value × LTV; cash out = new loan − payoff − closing.
+ * Rate-and-term: same balance at the new rate and term; break-even = closing costs ÷ monthly savings.
+ */
+export function refinance(v) {
+  const oldPayment = payment(v.balance, v.rate, v.yearsLeft);
+  const newLoan = v.value * v.ltv / 100;
+  const closing = newLoan * v.closingPct / 100;
+  const cashOut = newLoan - v.balance - closing;
+  const newPayment = payment(newLoan, v.newRate, v.newYears);
+  const rtClosing = v.balance * v.closingPct / 100;
+  const rtPayment = payment(v.balance, v.newRate, v.newYears);
+  const rtSavings = oldPayment - rtPayment;
+  return { oldPayment, newLoan, closing, cashOut, newPayment, change: newPayment - oldPayment, equityBefore: v.value - v.balance, equityAfter: v.value - newLoan,
+    rtClosing, rtPayment, rtSavings, rtBreakEven: rtSavings > 0 ? rtClosing / rtSavings : null };
 }

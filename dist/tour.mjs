@@ -15,13 +15,13 @@ const SLIDES = [
   {
     eyebrow: 'For agents · Clients & transactions',
     title: 'Run every client and closing from one place.',
-    body: 'Track buyers, sellers and leads in <b>Clients</b>, with reminders when someone needs a follow-up. Each <b>transaction</b> keeps its key dates, a closing checklist and your commission, so nothing slips between contract and closing.',
+    body: 'Each <b>client</b> has a timeline of calls, texts and emails, plus follow-up plans that schedule the next touches. Each <b>transaction</b> fills its deadlines from the contract date and tracks the checklist, showings, open-house sign-ins, a seller report and your net after split and cap. The <b>bell</b> tells you what needs attention today.',
     visual: `<div class="tv-deal"><div class="tv-deal-top"><span class="tv-pill">Buyer</span><b class="mono">$12,225 GCI</b></div><h4>Chen purchase</h4><small>1180 Bexley Park Rd · $489,000</small><div class="tv-key">${ico('calendar')}Inspection deadline · tomorrow</div><div class="tv-prog"><span style="width:44%"></span></div><small>4 of 9 checklist items</small><div class="tv-goal"><small>Closed GCI vs annual goal</small><div class="tv-prog lime"><span style="width:84%"></span></div><b class="mono">$146,860 / $175,000</b></div></div>`,
   },
   {
     eyebrow: 'Properties · Add one in seconds',
     title: 'Add a property in 30 seconds.',
-    body: 'Click <b>Add property</b> at the top right (or press <kbd>N</kbd>). Enter the address, price and expected rent. Keyline fills in starter costs that you can adjust later.',
+    body: 'Click <b>New → Property</b> (or press <kbd>N</kbd>) and tap <b>Look up this address</b> to pull facts, value and rent estimates. Keyline fills in starter costs you can adjust, and listings get a market analysis and branded presentation.',
     visual: `<div class="tv-form"><div class="tv-field wide"><small>Property address</small><span>248 Maple Grove</span></div><div class="tv-field"><small>Purchase price</small><span>$265,000</span></div><div class="tv-field"><small>Monthly rent</small><span>$2,850</span></div><div class="tv-field"><small>Strategy</small><span>Buy &amp; hold ▾</span></div><div class="tv-field"><small>Renovation</small><span>$12,000</span></div><div class="tv-btn">${ico('plus')}Create property</div></div>`,
   },
   {

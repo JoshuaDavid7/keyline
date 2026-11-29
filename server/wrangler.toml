@@ -1,0 +1,15 @@
+# Optional: deploy from the command line with `npx wrangler deploy` instead of the dashboard.
+name = "keyline-data"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://joshuadavid7.github.io,http://localhost:4317"
+MONTHLY_LIMIT = "45"
+
+# Create the namespace with `npx wrangler kv namespace create USAGE` and paste its id here.
+# [[kv_namespaces]]
+# binding = "USAGE"
+# id = "<your-namespace-id>"
+
+# Set the key as a secret (never commit it): `npx wrangler secret put RENTCAST_API_KEY`

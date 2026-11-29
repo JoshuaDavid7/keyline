@@ -4,6 +4,7 @@
 import { state, ui, persist, findProperty } from './store.mjs';
 import { E, ico, money, compact, toast, EMBEDDED } from './ui.mjs';
 import { photoSrc, strategyName } from './lab.mjs';
+import { dataPanel, neighborhoodPanel } from './propdata.mjs';
 
 const LEAFLET = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
 const STRAT_CLASS = { Rental: 's1', BRRRR: 's2', Flip: 's3', Wholesale: 's4' };
@@ -127,11 +128,12 @@ export function researchTab(p) {
     ['Neighborhood data', 'Income, home values, rents (Census Reporter)', `https://censusreporter.org/search/?q=${encodeURIComponent(p.city)}`, 'grid'],
   ];
   const has = Number.isFinite(p.lat);
-  return `<div class="card"><div class="section-heading"><div><h2>Location</h2><p class="micro muted">${has ? `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} · drag the pin to adjust` : 'Not on the map yet'}</p></div>${has ? '<button class="text-button" data-action="nav" data-view="map">Open full map</button>' : ''}</div>
+  return `${dataPanel(p)}<div class="card" style="margin-top:14px"><div class="section-heading"><div><h2>Location</h2><p class="micro muted">${has ? `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)} · drag the pin to adjust` : 'Not on the map yet'}</p></div>${has ? '<button class="text-button" data-action="nav" data-view="map">Open full map</button>' : ''}</div>
   ${EMBEDDED ? '<p class="small muted">The map is available at Keyline’s public link.</p>' : has ? '<div class="mini-map" id="mini-map" aria-label="Property location"></div>' : `<div class="map-empty">${ico('target')}<div><b>Put this property on the map</b><small>Looks up “${E(full)}” with OpenStreetMap’s free address search. Only this address is sent.</small></div><button class="button primary" data-action="locate" data-id="${p.id}">Locate on map</button></div>`}</div>
+  ${neighborhoodPanel(p)}
   <div class="card" style="margin-top:14px"><div class="section-heading"><div><h2>Research this property</h2><p class="micro muted">Opens trusted public sources in a new tab, searched for this address.</p></div></div>
   <div class="research-links">${links.map(([t, d, href, i]) => `<a class="research-link" href="${E(href)}" target="_blank" rel="noopener noreferrer"><span class="chip-icon t${(links.findIndex(l => l[0] === t) % 4) + 1}">${ico(i)}</span><span><b>${t}</b><small>${d}</small></span>${ico('arrow')}</a>`).join('')}</div>
-  <p class="micro muted" style="margin-top:12px;line-height:1.7">Keyline doesn't pull data from these sites. Live property data (owner, value and rent estimates, sales history) needs a licensed data provider connected to Keyline.</p></div>`;
+  <p class="micro muted" style="margin-top:12px;line-height:1.7">These links open the sources directly; Keyline doesn't copy data from them.</p></div>`;
 }
 
 export async function showMiniMap(pid) {
@@ -150,4 +152,27 @@ export async function showMiniMap(pid) {
   } catch (err) {
     el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`;
   }
+}
+
+// ---------------------------------------------------------------- Market search map
+let marketMap = null;
+export async function showMarketMap(items) {
+  const el = document.getElementById('market-map');
+  if (!el) return;
+  const pts = (items || []).filter(l => Number.isFinite(l.lat) && Number.isFinite(l.lng));
+  if (!pts.length) { el.remove(); return; }
+  try {
+    const L = await loadLeaflet();
+    if (!document.body.contains(el)) return;
+    marketMap?.remove();
+    el.querySelector('.map-loading')?.remove();
+    marketMap = L.map(el, { scrollWheelZoom: false });
+    tiles(L).addTo(marketMap);
+    for (const l of pts) {
+      L.marker([l.lat, l.lng], { icon: L.divIcon({ className: 'kl-pin s2', html: '<span></span>', iconSize: [28, 36], iconAnchor: [14, 34], popupAnchor: [0, -30] }), title: l.address }).addTo(marketMap)
+        .bindPopup(`<div class="kl-pop-body"><b>${E(money(l.price))}</b><small>${E(l.address)}</small><small>${l.beds ?? '—'} bd · ${l.baths ?? '—'} ba · ${l.sqft ? l.sqft.toLocaleString() : '—'} sqft</small><button class="button primary small" data-action="add-listing" data-id="${E(l.id)}">Add to Properties</button></div>`, { maxWidth: 240 });
+    }
+    marketMap.fitBounds(L.latLngBounds(pts.map(l => [l.lat, l.lng])).pad(0.15), { maxZoom: 14 });
+    setTimeout(() => marketMap?.invalidateSize(), 50);
+  } catch (err) { el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`; }
 }

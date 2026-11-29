@@ -36,3 +36,121 @@ import {wholesale} from '../dist/finance.mjs';
 test('wholesale MAO, spread and assignment fee follow the 70% rule',()=>{const w=wholesale({...a,arv:255000,rehab:48000,price:112000,assignFee:12000,wsRule:70,wsCosts:1500,emd:1000});near(w.buyerMax,130500);near(w.mao,118500);near(w.spread,18500);near(w.fee,12000);near(w.profit,10500);near(w.atRisk,2500);near(w.roi,420);near(w.buyerPrice,124000);assert.equal(w.works,true);near(w.cut,0)});
 test('wholesale fee is capped by the spread when the contract price is too high',()=>{const w=wholesale({...a,arv:255000,rehab:48000,price:125000,assignFee:12000,wsRule:70,wsCosts:1500,emd:1000});near(w.spread,5500);near(w.fee,5500);near(w.profit,4000);assert.equal(w.works,false);near(w.cut,6500);const none=wholesale({...a,arv:200000,rehab:60000,price:150000,assignFee:10000});near(none.fee,0);assert.ok(none.profit<0)});
 test('max wholesale contract price meets the target profit',()=>{const b={...a,arv:255000,rehab:48000,assignFee:12000,wsRule:70,wsCosts:1500,emd:1000};const p=maxOffer(b,'wsProfit',10500);assert.ok(wholesale({...b,price:p}).profit>=10500-1e-9);assert.ok(wholesale({...b,price:p+200}).profit<10500)});
+
+import { applyPlan, capYearStart } from '../dist/finance.mjs';
+
+test('cap year honours the anniversary date', () => {
+  assert.equal(capYearStart('2026-03-15', '01-01'), '2026-01-01');
+  assert.equal(capYearStart('2026-03-15', '06-01'), '2025-06-01');
+  assert.equal(capYearStart('2026-06-01', '06-01'), '2026-06-01');
+});
+
+test('no cap: brokerage keeps its split, team and fee come off the agent share', () => {
+  const { byDeal } = applyPlan([{ id: 'a', price: 400000, ratePct: 2.5, referralPct: 0, splitPct: 70, fee: 395, date: '2026-02-01' }], { cap: 0, teamPct: 10 });
+  const r = byDeal.get('a');
+  assert.equal(r.gci, 10000);
+  assert.equal(r.brokerage, 3000);
+  assert.equal(r.team, 700);
+  assert.equal(r.net, 10000 - 3000 - 700 - 395);
+});
+
+test('cap: brokerage share stops at the cap, then the post-cap split applies', () => {
+  const deals = [
+    { id: 'a', price: 400000, ratePct: 2.5, splitPct: 70, fee: 0, date: '2026-02-01' }, // GCI 10k → 3k to brokerage
+    { id: 'b', price: 400000, ratePct: 2.5, splitPct: 70, fee: 0, date: '2026-03-01' }, // only 2k room left
+    { id: 'c', price: 400000, ratePct: 2.5, splitPct: 70, fee: 0, date: '2026-04-01' }, // fully capped
+  ];
+  const { byDeal, paid } = applyPlan(deals, { cap: 5000, capSplitPct: 100, anniversary: '01-01' });
+  assert.equal(byDeal.get('a').brokerage, 3000);
+  assert.ok(Math.abs(byDeal.get('b').brokerage - 2000) < 1e-9);
+  assert.ok(byDeal.get('b').crossesCap);
+  assert.equal(byDeal.get('c').brokerage, 0);
+  assert.ok(byDeal.get('c').capped);
+  assert.equal(paid['2026-01-01'], 5000);
+});
+
+test('cap resets on the anniversary', () => {
+  const deals = [
+    { id: 'a', price: 1000000, ratePct: 3, splitPct: 70, fee: 0, date: '2026-05-01' },
+    { id: 'b', price: 400000, ratePct: 2.5, splitPct: 70, fee: 0, date: '2026-07-01' },
+  ];
+  const { byDeal } = applyPlan(deals, { cap: 5000, capSplitPct: 100, anniversary: '06-01' });
+  assert.equal(byDeal.get('a').brokerage, 5000);
+  assert.equal(byDeal.get('b').brokerage, 3000);
+});
+
+import { loanTerms, brrrr as brrrr2, project as project2, analyze as analyze2, withDefaults as wd } from '../dist/finance.mjs';
+const base = wd({ price: 200000, down: 20, rate: 6, years: 30, rent: 2000, taxes: 2400, insurance: 1200, closing: 4000, rehab: 0, arv: 200000 });
+
+test('conventional loan is unchanged by the loan-type option', () => {
+  const r = analyze2(base);
+  near(r.debtMonthly, 959.28, 0.01);
+  near(r.cash, 40000 + 4000, 0.001);
+});
+
+test('interest-only: interest payments for the IO period, then amortizes over the rest', () => {
+  const l = loanTerms({ ...base, loanType: 1, ioYears: 10 });
+  near(l.monthlyAt(1), 800, 1e-9);
+  near(l.balanceAt(120), 160000, 1e-9);
+  assert.ok(l.monthlyAt(121) > 959); // 20-year amortization on the full balance
+  near(analyze2({ ...base, loanType: 1, ioYears: 10 }).debtMonthly, 800, 1e-9);
+});
+
+test('seller financing reports the balloon balance', () => {
+  const r = analyze2({ ...base, loanType: 2, balloonYears: 5 });
+  assert.equal(r.balloon.month, 60);
+  assert.ok(r.balloon.amount < 160000 && r.balloon.amount > 145000);
+});
+
+test('private / hard money: interest only, points added to cash needed', () => {
+  const r = analyze2({ ...base, loanType: 3, down: 10, rate: 12, loanPoints: 2 });
+  near(r.debtMonthly, 180000 * 0.01, 1e-9);
+  near(r.points, 3600, 1e-9);
+  near(r.cash, 20000 + 4000 + 3600, 1e-9);
+});
+
+test('all cash: no debt, cash is the full price', () => {
+  const r = analyze2({ ...base, loanType: 4 });
+  assert.equal(r.debtMonthly, 0);
+  near(r.cash, 204000, 1e-9);
+  assert.equal(r.dscr, null);
+});
+
+test('BRRRR with a hard-money purchase pays off the full balance at refinance', () => {
+  const b = brrrr2({ ...base, loanType: 3, down: 10, rate: 12, refiMonths: 6, refiLtv: 75, arv: 260000, rehab: 30000 });
+  near(b.payoff, 180000, 1e-9);
+  near(b.carry, 180000 * 0.01 * 6, 1e-9);
+});
+
+test('projection debt switches when interest-only ends', () => {
+  const pr = project2({ ...base, loanType: 1, ioYears: 2, holdYears: 4 });
+  near(pr.rows[0].debt, 9600, 1e-6);
+  assert.ok(pr.rows[2].debt > 9600);
+  near(pr.rows[1].balance, 160000, 1e-6);
+});
+
+import { refinance } from '../dist/finance.mjs';
+test('refinance: cash out and rate-and-term break-even', () => {
+  const r = refinance({ value: 400000, balance: 200000, rate: 7, yearsLeft: 25, newRate: 6, newYears: 30, ltv: 75, closingPct: 2 });
+  near(r.newLoan, 300000, 1e-9);
+  near(r.closing, 6000, 1e-9);
+  near(r.cashOut, 94000, 1e-9);
+  assert.ok(r.rtSavings > 0);
+  near(r.rtBreakEven, 4000 / r.rtSavings, 1e-9);
+});
+
+import { strAdjust, analyze as analyze3, withDefaults as wd3 } from '../dist/finance.mjs';
+test('short-term rental: nightly revenue becomes monthly rent, long-term input passes through', () => {
+  const ltr = wd3({ price: 300000, rent: 2000 });
+  assert.equal(strAdjust(ltr), ltr);
+  const s = strAdjust(wd3({ price: 300000, incomeType: 1, adr: 200, occupancy: 60, cleaningFee: 100, avgStay: 3, platformFee: 3, rehab: 0, furnishing: 12000, utilities: 100, strSupplies: 200, strMgmt: 20 }));
+  const nights = 365 / 12 * 0.6, stays = nights / 3;
+  near(s.rent, (200 * nights + 100 * stays) * 0.97, 1e-9);
+  assert.equal(s.vacancy, 0);
+  assert.equal(s.management, 20);
+  assert.equal(s.utilities, 300);
+  assert.equal(s.rehab, 12000);
+  const r = analyze3(wd3({ price: 300000, incomeType: 1, adr: 200, occupancy: 60, furnishing: 12000, rehab: 0, closing: 0, down: 25 }));
+  near(r.cash, 75000 + 12000 + 0, 1e-6);
+  assert.ok(r.str && r.str.net > 0);
+});

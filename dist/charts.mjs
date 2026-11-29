@@ -47,14 +47,16 @@ function monotonePath(pts) {
  * Area / line chart with a crosshair tooltip.
  * series: [{ name, values, area?: bool, muted?: bool }] — colors follow array order (s1, s2, …).
  */
-export function areaChart(labels, series, { height = 240, format = compact, title = '', legend = true, xEvery = 0 } = {}) {
+export function areaChart(labels, series, { height = 240, format = compact, title = '', legend = true, xEvery = 0, zero = true } = {}) {
   const all = series.flatMap(s => s.values).filter(Number.isFinite);
-  const { lo, hi, ticks } = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
+  // zero: false fits the axis to the data (for trend lines where the change matters more than the level).
+  const spread = Math.max(...all) - Math.min(...all) || Math.abs(Math.max(...all)) * 0.1 || 1;
+  const { lo, hi, ticks } = zero ? niceTicks(Math.min(0, ...all), Math.max(0, ...all)) : niceTicks(Math.min(...all) - spread * 0.25, Math.max(...all) + spread * 0.15);
   const n = labels.length;
   const X = i => (n === 1 ? 500 : (i / (n - 1)) * 1000);
   const Y = v => 1000 - ((v - lo) / (hi - lo)) * 1000;
   const pct = v => ((v - lo) / (hi - lo)) * 100;
-  const id = reg({ type: 'x', labels, series: series.map((s, i) => ({ name: s.name, values: s.values, color: s.muted ? 'muted' : SERIES[i] })), format });
+  const id = reg({ type: 'x', labels, series: series.map((s, i) => ({ name: s.name, values: s.values, color: s.muted ? 'muted' : SERIES[i] })), format, lo, hi });
   const paths = series.map((s, i) => {
     const pts = s.values.map((v, j) => [X(j), Y(v)]);
     const line = monotonePath(pts);
@@ -74,14 +76,14 @@ export function areaChart(labels, series, { height = 240, format = compact, titl
 }
 
 /** Vertical columns (≤ 24px thick, rounded data-end, square at the baseline), one series. */
-export function columns(items, { height = 190, format = compact, title = '', highlight = -1 } = {}) {
+export function columns(items, { height = 190, format = compact, title = '', highlight = -1, label = null } = {}) {
   if (!items.length) return '<p class="empty-cell">No data yet.</p>';
   const { lo, hi, ticks } = niceTicks(Math.min(0, ...items.map(i => i.value)), Math.max(0, ...items.map(i => i.value)), 3);
   const pct = v => ((v - lo) / (hi - lo)) * 100;
   const base = pct(0);
   return `<figure class="viz viz-cols" role="group" aria-label="${esc(title)}"><div class="viz-plot" style="height:${height}px">${ticks.map(tk => `<div class="viz-grid ${tk === 0 ? 'zero' : ''}" style="bottom:${pct(tk)}%"><span>${esc(compact(tk))}</span></div>`).join('')}
   <div class="viz-col-row">${items.map((it, i) => { const top = pct(Math.max(0, it.value)), bot = pct(Math.min(0, it.value));
-    return `<div class="viz-col-slot" tabindex="0" data-tip="${esc(JSON.stringify([it.label, format(it.value), it.note || '']))}" ${it.action ? `data-action="${esc(it.action)}" ${it.view ? `data-view="${esc(it.view)}"` : ''}` : ''}><span class="viz-col ${it.value < 0 ? 'neg' : ''} ${i === highlight ? 'hl' : ''}" style="bottom:${bot}%;height:${Math.max(top - bot, it.value ? 0.8 : 0)}%"></span>${it.value ? `<b class="viz-col-val" style="bottom:calc(${top}% + 4px)">${esc(format(it.value))}</b>` : ''}</div>`; }).join('')}</div>
+    return `<div class="viz-col-slot" tabindex="0" data-tip="${esc(JSON.stringify([it.label, format(it.value), it.note || '']))}" ${it.action ? `data-action="${esc(it.action)}" ${it.view ? `data-view="${esc(it.view)}"` : ''}` : ''}><span class="viz-col ${it.value < 0 ? 'neg' : ''} ${i === highlight ? 'hl' : ''}" style="bottom:${bot}%;height:${Math.max(top - bot, it.value ? 0.8 : 0)}%"></span>${it.value ? `<b class="viz-col-val ${it.value < 0 ? 'below' : ''}" style="bottom:${it.value < 0 ? `calc(${bot}% - 18px)` : `calc(${top}% + 4px)`}">${esc((label || format)(it.value))}</b>` : ''}</div>`; }).join('')}</div>
   ${base > 0 && base < 100 ? `<div class="viz-grid zero" style="bottom:${base}%"></div>` : ''}</div>
   <div class="viz-col-labels">${items.map(it => `<span>${esc(it.label)}</span>`).join('')}</div></figure>`;
 }
@@ -179,8 +181,7 @@ function showIndex(fig, i, x, y) {
   const left = n === 1 ? 50 : (i / (n - 1)) * 100;
   const cross = fig.querySelector('.viz-cross');
   cross.hidden = false; cross.style.left = `${left}%`;
-  const all = data.series.flatMap(s => s.values).filter(Number.isFinite);
-  const { lo, hi } = niceTicks(Math.min(0, ...all), Math.max(0, ...all));
+  const { lo, hi } = data;
   fig.querySelectorAll('.viz-dot').forEach((d, k) => { const v = data.series[k].values[i]; d.hidden = false; d.style.left = `${left}%`; d.style.bottom = `${((v - lo) / (hi - lo)) * 100}%`; });
   fill(data.labels[i], data.series.map(s => [s.color, data.format(s.values[i]), s.name]));
   const r = plot.getBoundingClientRect();
