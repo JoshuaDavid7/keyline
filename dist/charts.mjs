@@ -81,9 +81,11 @@ export function columns(items, { height = 190, format = compact, title = '', hig
   const { lo, hi, ticks } = niceTicks(Math.min(0, ...items.map(i => i.value)), Math.max(0, ...items.map(i => i.value)), 3);
   const pct = v => ((v - lo) / (hi - lo)) * 100;
   const base = pct(0);
-  return `<figure class="viz viz-cols" role="group" aria-label="${esc(title)}"><div class="viz-plot" style="height:${height}px">${ticks.map(tk => `<div class="viz-grid ${tk === 0 ? 'zero' : ''}" style="bottom:${pct(tk)}%"><span>${esc(compact(tk))}</span></div>`).join('')}
+  // Phones can't fit a value over every one of many bars: keep the highlighted and the largest bar's value.
+  const peak = items.reduce((b, it, i) => (Math.abs(it.value) > Math.abs(items[b].value) ? i : b), 0);
+  return `<figure class="viz viz-cols ${items.length > 8 ? 'many' : ''}" role="group" aria-label="${esc(title)}"><div class="viz-plot" style="height:${height}px">${ticks.map(tk => `<div class="viz-grid ${tk === 0 ? 'zero' : ''}" style="bottom:${pct(tk)}%"><span>${esc(compact(tk))}</span></div>`).join('')}
   <div class="viz-col-row">${items.map((it, i) => { const top = pct(Math.max(0, it.value)), bot = pct(Math.min(0, it.value));
-    return `<div class="viz-col-slot" tabindex="0" data-tip="${esc(JSON.stringify([it.label, format(it.value), it.note || '']))}" ${it.action ? `data-action="${esc(it.action)}" ${it.view ? `data-view="${esc(it.view)}"` : ''}` : ''}><span class="viz-col ${it.value < 0 ? 'neg' : ''} ${i === highlight ? 'hl' : ''}" style="bottom:${bot}%;height:${Math.max(top - bot, it.value ? 0.8 : 0)}%"></span>${it.value ? `<b class="viz-col-val ${it.value < 0 ? 'below' : ''}" style="bottom:${it.value < 0 ? `calc(${bot}% - 18px)` : `calc(${top}% + 4px)`}">${esc((label || format)(it.value))}</b>` : ''}</div>`; }).join('')}</div>
+    return `<div class="viz-col-slot" tabindex="0" data-tip="${esc(JSON.stringify([it.label, format(it.value), it.note || '']))}" ${it.action ? `data-action="${esc(it.action)}" ${it.view ? `data-view="${esc(it.view)}"` : ''}` : ''}><span class="viz-col ${it.value < 0 ? 'neg' : ''} ${i === highlight ? 'hl' : ''}" style="bottom:${bot}%;height:${Math.max(top - bot, it.value ? 0.8 : 0)}%"></span>${it.value ? `<b class="viz-col-val ${it.value < 0 ? 'below' : ''} ${i === highlight || i === peak ? 'keep' : ''}" style="bottom:${it.value < 0 ? `calc(${bot}% - 18px)` : `calc(${top}% + 4px)`}">${esc((label || format)(it.value))}</b>` : ''}</div>`; }).join('')}</div>
   ${base > 0 && base < 100 ? `<div class="viz-grid zero" style="bottom:${base}%"></div>` : ''}</div>
   <div class="viz-col-labels">${items.map(it => `<span>${esc(it.label)}</span>`).join('')}</div></figure>`;
 }
@@ -232,7 +234,7 @@ export function enter(root) {
     const target = +el.dataset.count, fmt = el.dataset.fmt, text = el.innerHTML, start = performance.now(), dur = 750;
     if (!Number.isFinite(target) || target === 0) return;
     const show = v => (fmt === 'money' ? '$' + Math.round(v).toLocaleString('en-US') : Math.round(v).toLocaleString('en-US'));
-    const step = now => { const k = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - k, 3); if (k < 1) { el.textContent = (target < 0 ? '-' : '') + show(Math.abs(target) * e); requestAnimationFrame(step); } else el.innerHTML = text; };
+    const step = now => { const k = Math.max(0, Math.min(1, (now - start) / dur)) /* the first frame's clock can be slightly before start */, e = 1 - Math.pow(1 - k, 3); if (k < 1) { el.textContent = (target < 0 ? '-' : '') + show(Math.abs(target) * e); requestAnimationFrame(step); } else el.innerHTML = text; };
     requestAnimationFrame(step);
   });
 }

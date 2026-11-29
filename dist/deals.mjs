@@ -93,7 +93,7 @@ function cmaCard(d) {
   if (!c) return `<div class="card cta-card"><div><h2>Price it with a market analysis</h2><p class="micro muted">Pick comparable sales, set a recommended price and turn it into a branded listing presentation with the seller's estimated net.</p></div><button class="button primary" data-action="cma" data-id="${d.id}">${ico('chart')}Start market analysis</button></div>`;
   const used = c.comps.filter(x => x.use).length;
   return `<div class="card"><div class="section-heading"><h2>Market analysis</h2><span class="micro muted">${fmtDate(c.at.slice(0, 10))}${c.source === 'demo' ? ' · demo comps' : ''}</span></div>
-  <div class="listing-grid"><div><span>Recommended price</span><b>${money(c.price)}</b></div><div><span>Value range</span><b>${c.low ? `${compact(c.low)} – ${compact(c.high)}` : '—'}</b></div><div><span>Comparable sales</span><b>${used}${c.ppsf ? ` · ${money(c.ppsf)}/sqft` : ''}</b></div></div>
+  <div class="listing-facts"><div><span>Recommended price</span><b>${money(c.price)}</b></div><div><span>Value range</span><b>${c.low ? `${compact(c.low)} – ${compact(c.high)}` : '—'}</b></div><div><span>Comparable sales</span><b>${used}${c.ppsf ? ` · ${money(c.ppsf)}/sqft` : ''}</b></div></div>
   <div class="button-row" style="margin-top:14px"><button class="button" data-action="cma" data-id="${d.id}">${ico('edit')}Edit analysis</button><button class="button primary" data-action="present" data-id="${d.id}">${ico('print')}Listing presentation</button></div></div>`;
 }
 
@@ -110,7 +110,7 @@ function listingCard(d, L) {
   const hist = d.listing.priceHistory;
   const mk = d.listing.marketing;
   return `<div class="card"><div class="section-heading"><h2>Listing</h2><button class="button small" data-action="price-change" data-id="${d.id}">${ico('edit')}Change price</button></div>
-  <div class="listing-grid">
+  <div class="listing-facts">
     <div><span>MLS number</span><b>${E(d.listing.mls) || '<i class="faint">Not set</i>'}</b></div>
     <div><span>Listed</span><b>${d.dates.listed ? fmtDate(d.dates.listed) : '<i class="faint">Not set</i>'}</b></div>
     <div><span>Days on market</span><b>${L.dom ?? '—'}</b></div>
