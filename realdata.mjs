@@ -135,21 +135,25 @@ export async function fetchPropertyData(p) {
 }
 
 // ---------------------------------------------------------------- market search
-/** Active sale listings for a ZIP or "City, ST". */
-export async function searchListings({ zip = '', city = '', st = '', minPrice = '', maxPrice = '', beds = '', type = '', limit = 48 }) {
+/** Active sale listings for a ZIP, "City, ST", or a circle (lat, lng, radius in miles). */
+export async function searchListings({ zip = '', city = '', st = '', lat = null, lng = null, radius = 0, minPrice = '', maxPrice = '', beds = '', type = '', limit = 48 }) {
+  const area = Number.isFinite(lat) && Number.isFinite(lng) && radius > 0;
   if (!isLive()) {
-    const r = seeded(`${zip}${city}${st}${minPrice}${maxPrice}${beds}${type}`);
+    const r = seeded(area ? `area${lat.toFixed(3)}${lng.toFixed(3)}` : `${zip}${city}${st}${minPrice}${maxPrice}${beds}${type}`);
+    const [cLat, cLng, dLat, dLng] = area ? [lat, lng, radius / 69 * 1.2, radius / (69 * Math.cos(lat * Math.PI / 180)) * 1.2] : [39.77, -86.16, 0.12, 0.15];
     const ppsf = PPSF[city] || 175;
-    return Array.from({ length: 14 }, (_, i) => {
+    return Array.from({ length: area ? 24 : 14 }, (_, i) => {
       const sqft = Math.round(1000 + r() * 1800), bd = beds ? +beds + Math.floor(r() * 2) : 2 + Math.floor(r() * 3);
       let price = Math.round(sqft * ppsf * (0.75 + r() * 0.5) / 1000) * 1000;
       if (minPrice) price = Math.max(price, +minPrice); if (maxPrice) price = Math.min(price, +maxPrice);
-      return { id: `demo-${i}`, address: `${100 + Math.floor(r() * 4800)} ${STREETS[Math.floor(r() * STREETS.length)]} ${SUFFIX[Math.floor(r() * SUFFIX.length)]}`, city: city || 'Indianapolis', st: st || 'IN', zip: zip || '', price, beds: bd, baths: Math.max(1, bd - 1 + (r() > 0.5 ? 0.5 : 0)), sqft, year: 1930 + Math.floor(r() * 90), type: type || (r() > 0.8 ? 'Duplex' : 'Single family'), dom: Math.floor(r() * 90), listed: daysAgo(Math.floor(r() * 90)), mls: `D${100000 + Math.floor(r() * 899999)}`, agent: `${FIRST[Math.floor(r() * 10)]} ${LAST[Math.floor(r() * 10)]}`, office: 'Demo Realty', lat: 39.77 + (r() - 0.5) * 0.12, lng: -86.16 + (r() - 0.5) * 0.15, source: 'demo' };
+      return { id: `${area ? 'area-' : ''}demo-${i}`, address: `${100 + Math.floor(r() * 4800)} ${STREETS[Math.floor(r() * STREETS.length)]} ${SUFFIX[Math.floor(r() * SUFFIX.length)]}`, city: city || (area ? 'Demo area' : 'Indianapolis'), st: st || (area ? '' : 'IN'), zip: zip || '', price, beds: bd, baths: Math.max(1, bd - 1 + (r() > 0.5 ? 0.5 : 0)), sqft, year: 1930 + Math.floor(r() * 90), type: type || (r() > 0.8 ? 'Duplex' : 'Single family'), dom: Math.floor(r() * 90), listed: daysAgo(Math.floor(r() * 90)), mls: `D${100000 + Math.floor(r() * 899999)}`, agent: `${FIRST[Math.floor(r() * 10)]} ${LAST[Math.floor(r() * 10)]}`, office: 'Demo Realty', lat: cLat + (r() - 0.5) * dLat, lng: cLng + (r() - 0.5) * dLng, source: 'demo' };
     });
   }
-  // RentCast returns the oldest listings first and charges per request, not per result: fetch up to 250 in one request, keep the newest.
+  // RentCast doesn't sort by list date and charges per request, not per result: fetch up to 500 in one request, show the newest.
   const toListing = l => ({ id: l.id, address: l.addressLine1 || l.formattedAddress, city: l.city, st: l.state, zip: l.zipCode, price: l.price, beds: l.bedrooms, baths: l.bathrooms, sqft: l.squareFootage, year: l.yearBuilt, type: TYPE_BACK[l.propertyType] || 'Single family', dom: l.daysOnMarket, listed: (l.listedDate || '').slice(0, 10), mls: l.mlsNumber || '', agent: l.listingAgent?.name || '', office: l.listingOffice?.name || '', lat: l.latitude, lng: l.longitude, source: 'rentcast' });
-  return rentcast('listings/sale', { zipCode: zip, city: zip ? '' : city, state: zip ? '' : st, status: 'Active', price: minPrice || maxPrice ? `${minPrice || 0}:${maxPrice || 99999999}` : '', bedrooms: beds ? `${beds}:20` : '', propertyType: TYPE_MAP[type] || '', limit: 250 },
+  // Rounded so nearby searches reuse the server's 24-hour cache.
+  const where = area ? { latitude: lat.toFixed(3), longitude: lng.toFixed(3), radius: radius.toFixed(1) } : { zipCode: zip, city: zip ? '' : city, state: zip ? '' : st };
+  return rentcast('listings/sale', { ...where, status: 'Active', price: minPrice || maxPrice ? `${minPrice || 0}:${maxPrice || 99999999}` : '', bedrooms: beds ? `${beds}:20` : '', propertyType: TYPE_MAP[type] || '', limit: 500 },
     res => (Array.isArray(res) ? res : []).map(toListing).sort((x, y) => (y.listed || '').localeCompare(x.listed || '') || (x.dom ?? 1e9) - (y.dom ?? 1e9)).slice(0, limit));
 }
 

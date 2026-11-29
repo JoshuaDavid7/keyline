@@ -6,7 +6,7 @@ import { tour, maybeShowTour } from './tour.mjs';
 import { initCharts, enter } from './charts.mjs';
 import { lab, labResults, matchSummary, currentProperty, liveMetric, sectionSummary, sliderFmt, sliderPct } from './lab.mjs';
 import { overview, opportunities, pipeline, tasks, compare, portfolio, research, headline } from './views.mjs';
-import { mapView, showMap, showMiniMap, locate, showMarketMap } from './map.mjs';
+import { mapView, showMap, showMiniMap, locate, showMarketMap, gotoPlace } from './map.mjs';
 import { marketView, runMarketSearch, addListing, loadPropertyData, loadArea, applyFacts, addDataComps } from './propdata.mjs';
 import { fetchPropertyData } from './realdata.mjs';
 import { clients, transactions, calculators, calcResults, dealForm, CALC_DEFAULTS } from './agent.mjs';
@@ -105,6 +105,7 @@ function nav(to, id) {
   if (to === 'client') ui.client = id || ui.client;
   else if (to === 'transaction') ui.deal = id || ui.deal;
   else if (id && id !== ui.selected) { ui.selected = id; ui.labTab = 'summary'; }
+  if (to === 'map' && ui.view !== 'map') ui.mapCamera = null; // a fresh visit fits the saved properties or the last area search
   ui.view = to;
   history.replaceState(null, '', `#${to}${to === 'lab' && ui.selected ? '/' + ui.selected : to === 'client' && ui.client ? '/' + ui.client : to === 'transaction' && ui.deal ? '/' + ui.deal : ''}`);
   if (to === 'lab') loadDraft();
@@ -125,7 +126,7 @@ function shell() {
   <div class="sidebar-bottom"><button class="sidebar-link" data-action="tour">${ico('spark')}Product tour</button><button class="sidebar-link" data-action="settings">${ico('gear')}Settings & data</button><div class="profile"><span class="avatar">${E((state.settings.owner || 'Y')[0].toUpperCase())}</span><div><strong>${E(state.settings.owner)}</strong><small>${ui.storageUnavailable ? 'Storage unavailable' : 'Saved on this device'}</small></div></div></div></aside>
   <main class="main"><header class="topbar"><button class="m-brand" data-action="nav" data-view="overview" aria-label="Keyline home">${BRAND}<span>keyline</span></button><div class="breadcrumb"><span>${E(state.settings.workspace)}</span><span class="sep">/</span><b>${label(ui.view)}</b></div>
   <button class="search-box" data-action="palette" aria-label="Search everything">${ico('search')}<span>Search clients, deals, properties…</span><kbd>⌘K</kbd></button>
-  <div class="top-actions"><button class="icon-button m-only round" data-action="palette" aria-label="Search">${ico('search')}</button>${(n => `<button class="icon-button round bell" data-action="alerts" aria-label="${n ? `Alerts, ${n} need attention` : 'Alerts'}" title="Alerts">${ico('bell')}${n ? `<i class="badge">${n > 9 ? '9+' : n}</i>` : ''}</button>`)(alertCount())}<button class="icon-button d-only" data-action="backup" aria-label="Export workspace backup" title="Export backup">${ico('download')}</button><div class="new-menu"><button class="button primary" data-action="toggle-new" aria-haspopup="menu" aria-expanded="${ui.newMenu}">${ico('plus')}<span>New</span></button>${ui.newMenu ? `<div class="menu" role="menu">${state.settings.mode !== 'investor' ? `<button role="menuitem" data-action="new-contact">${ico('people')}Client<kbd>C</kbd></button><button role="menuitem" data-action="new-deal">${ico('doc')}Transaction<kbd>D</kbd></button>` : `<button role="menuitem" data-action="new-contact">${ico('people')}Contact<kbd>C</kbd></button>`}<button role="menuitem" data-action="new-property">${ico('building')}Property<kbd>N</kbd></button><button role="menuitem" data-action="new-task">${ico('tasks')}Next action<kbd>T</kbd></button></div>` : ''}</div></div></header>
+  <div class="top-actions"><button class="icon-button m-only round" data-action="palette" aria-label="Search">${ico('search')}</button>${(d => `<button class="icon-button round" data-action="toggle-theme" aria-label="Switch to ${d ? 'light' : 'dark'} mode" title="Switch to ${d ? 'light' : 'dark'} mode">${ico(d ? 'sun' : 'moon')}</button>`)(isDarkNow())}${(n => `<button class="icon-button round bell" data-action="alerts" aria-label="${n ? `Alerts, ${n} need attention` : 'Alerts'}" title="Alerts">${ico('bell')}${n ? `<i class="badge">${n > 9 ? '9+' : n}</i>` : ''}</button>`)(alertCount())}<button class="icon-button d-only" data-action="backup" aria-label="Export workspace backup" title="Export backup">${ico('download')}</button><div class="new-menu"><button class="button primary" data-action="toggle-new" aria-haspopup="menu" aria-expanded="${ui.newMenu}">${ico('plus')}<span>New</span></button>${ui.newMenu ? `<div class="menu" role="menu">${state.settings.mode !== 'investor' ? `<button role="menuitem" data-action="new-contact">${ico('people')}Client<kbd>C</kbd></button><button role="menuitem" data-action="new-deal">${ico('doc')}Transaction<kbd>D</kbd></button>` : `<button role="menuitem" data-action="new-contact">${ico('people')}Contact<kbd>C</kbd></button>`}<button role="menuitem" data-action="new-property">${ico('building')}Property<kbd>N</kbd></button><button role="menuitem" data-action="new-task">${ico('tasks')}Next action<kbd>T</kbd></button></div>` : ''}</div></div></header>
   ${ui.isSample ? `<div class="sample-banner"><span class="dot-live"></span><span>Sample data<span class="d-inline"> · fictional clients and properties</span></span><button class="link-quiet" data-action="reset-empty">Start fresh</button><button class="link-quiet d-inline" data-action="dismiss-sample">Keep examples</button><button class="icon-button m-only sm" data-action="dismiss-sample" aria-label="Hide sample notice">${ico('close')}</button></div>` : ''}
   <div class="content" id="content"></div></main>${tabbar(counts)}`;
 }
@@ -135,6 +136,10 @@ function applyTheme() {
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
 }
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const isDarkNow = () => state.settings.theme === 'dark' || (state.settings.theme !== 'light' && darkQuery.matches);
+// When following the system setting, redraw (maps pick their style when drawn) as the system switches.
+darkQuery.addEventListener?.('change', () => { if (state.settings.theme === 'system') render(); });
 
 function render() {
   applyTheme();
@@ -363,6 +368,7 @@ const ACTIONS = {
   'visitors-leads': el => { const s = state.showings.find(x => x.id === el.dataset.id); let made = 0, linked = 0; for (const v of s.visitors.filter(x => !x.contact)) { const r = visitorToLead(s.id, v.id); if (r.created) made++; else if (r.contact) linked++; } save(`${made} new ${made === 1 ? 'lead' : 'leads'} added${linked ? `, ${linked} matched to existing clients` : ''}.`); render(); showingForm(s.id); },
   'price-change': el => priceChangeForm(el.dataset.id),
   alerts: () => alertsPanel(),
+  'toggle-theme': () => { state.settings.theme = isDarkNow() ? 'light' : 'dark'; persist(); render(); },
   'dismiss-alert': el => { dismissAlert(el.dataset.id); render(); alertsPanel(); },
   'dismiss-all-alerts': () => { dismissAll(); closeModal(); render(); toast('All alerts dismissed.'); },
   'report-csv': () => { reportCSV(); toast('Report CSV downloaded.'); },
@@ -592,6 +598,7 @@ document.addEventListener('submit', e => {
       save('Comparable sale added.'); refreshLab();
       break;
     }
+    case 'map-goto': gotoPlace(d.place || ''); break;
     case 'market-form': {
       ui.market = { ...(ui.market || {}), loading: true }; render();
       runMarketSearch(form).then(() => render());

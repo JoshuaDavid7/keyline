@@ -1755,6 +1755,21 @@ body.kiosk-on { overflow: hidden }
 .maplibregl-marker:has(.kl-tag:hover), .maplibregl-marker:has(.kl-tag.on) { z-index: 3 }
 .map-fit { position: absolute; left: 12px; top: 12px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 17px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; font-weight: 500 }
 .map-fit svg { width: 15px; height: 15px; color: var(--accent) }
+.map-area { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 90px) }
+.map-area-btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--accent); color: var(--accent-fg); border: 0; box-shadow: 0 6px 18px rgba(15, 23, 30, .28); font: 600 14px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
+.map-area-btn svg { width: 16px; height: 16px; flex: none }
+.map-area-btn span { overflow: hidden; text-overflow: ellipsis }
+.map-area-btn:hover:not(:disabled) { filter: brightness(1.06) }
+.map-area-btn:disabled { background: var(--surface); color: var(--muted); border: 1px solid var(--line); cursor: default; opacity: 1 }
+.map-area-btn.done:disabled { color: var(--fg) }
+.map-area-btn.far { background: var(--surface); color: var(--fg); border: 1px solid var(--line) }
+.map-area-btn.far svg { color: var(--accent) }
+.map-area-btn.done svg { display: none }
+.map-area-clear { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(15, 23, 30, .2); cursor: pointer; flex: none }
+.map-area-clear svg { width: 16px; height: 16px }
+.kl-cluster.listing { background: var(--surface); color: var(--fg); border-color: var(--fg) }
+.map-toolbar .map-goto { flex: 0 1 300px }
+.map-toolbar .map-goto .inline-search { min-width: 0 }
 .maplibregl-ctrl-group { border-radius: 12px !important; overflow: hidden; box-shadow: var(--shadow) !important; background: var(--surface) !important; border: 1px solid var(--line) }
 .maplibregl-ctrl-group button { width: 34px !important; height: 34px !important; background-color: var(--surface) !important }
 .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important }
