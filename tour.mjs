@@ -1,5 +1,5 @@
 // First-run welcome slides. Shown once per browser; reopen any time from the sidebar or quick find.
-import { $, ico } from './ui.mjs';
+import { $, ico, settle } from './ui.mjs';
 import { state, persist } from './store.mjs';
 
 const KEY = 'keyline:toured';
@@ -27,8 +27,8 @@ const SLIDES = [
   {
     eyebrow: 'Properties · Deal analysis',
     title: 'See right away whether the deal works.',
-    body: '<b>Deal analysis</b> models the property as a long-term rental, a <b>BRRRR</b> (buy, rehab, rent, refinance, repeat) or a fix-and-flip. Change any number and every result updates as you type.',
-    visual: `<div class="tv-lab"><div class="tv-seg"><span class="on">Buy &amp; hold</span><span>BRRRR</span><span>Fix &amp; flip</span></div><div class="tv-tiles"><div class="feat"><small>Monthly cash flow</small><b>$429</b></div><div><small>Cash-on-cash</small><b>6.0%</b></div><div><small>Cap rate</small><b>8.6%</b></div></div><div class="tv-ledger"><span>Net operating income</span><b>$22,721</b></div><div class="tv-ledger"><span>Annual debt service</span><b>−$15,867</b></div><div class="tv-ledger total"><span>Annual cash flow</span><b>$5,143</b></div></div>`,
+    body: '<b>Deal analysis</b> models the property as a long-term rental, a <b>BRRRR</b> (buy, rehab, rent, refinance, repeat), a fix-and-flip or a <b>wholesale</b> assignment. Change any number and every result updates as you type.',
+    visual: `<div class="tv-lab"><div class="tv-seg"><span class="on">Buy &amp; hold</span><span>BRRRR</span><span>Flip</span><span>Wholesale</span></div><div class="tv-tiles"><div class="feat"><small>Monthly cash flow</small><b>$429</b></div><div><small>Cash-on-cash</small><b>6.0%</b></div><div><small>Cap rate</small><b>8.6%</b></div></div><div class="tv-ledger"><span>Net operating income</span><b>$22,721</b></div><div class="tv-ledger"><span>Annual debt service</span><b>−$15,867</b></div><div class="tv-ledger total"><span>Annual cash flow</span><b>$5,143</b></div></div>`,
   },
   {
     eyebrow: 'Decide · Offers & calculators',
@@ -52,7 +52,7 @@ const SLIDES = [
     eyebrow: 'Set up your workspace',
     title: 'How will you use Keyline?',
     body: 'We’ll arrange the navigation and dashboard around your work. You can change this any time in Settings.',
-    visual: `<div class="tv-roles">${[['agent', 'people', 'Real estate agent', 'Buyers, sellers, listings, closings and commission'], ['investor', 'building', 'Investor', 'Rentals, BRRRR, flips and portfolio'], ['both', 'grid', 'Both', 'Everything in one workspace']].map(([v, i, t, d]) => `<button class="tv-role" data-tour="role" data-value="${v}">${ico(i)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>`,
+    visual: `<div class="tv-roles">${[['agent', 'people', 'Real estate agent', 'Buyers, sellers, listings, closings and commission'], ['investor', 'building', 'Investor', 'Rentals, BRRRR, flips, wholesale and portfolio'], ['both', 'grid', 'Both', 'Everything in one workspace']].map(([v, i, t, d]) => `<button class="tv-role" data-tour="role" data-value="${v}">${ico(i)}<b>${t}</b><small>${d}</small></button>`).join('')}</div>`,
     final: true,
   },
 ];
@@ -71,7 +71,7 @@ export function tour(start = 0) {
   index = start;
   const d = $('#tour');
   draw();
-  if (!d.open) d.showModal();
+  if (!d.open) { d.showModal(); settle(d); }
   d.oncancel = e => { e.preventDefault(); finish(); };
   d.onclick = e => {
     const b = e.target.closest('[data-tour]');

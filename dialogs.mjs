@@ -1,5 +1,5 @@
 // Dialogs, printable brief, command palette and exports.
-import { analyze, scenario, project, brrrr, flip, withDefaults, compValue } from './finance.mjs';
+import { analyze, scenario, project, brrrr, flip, wholesale, withDefaults, compValue } from './finance.mjs';
 import { state, ui, STAGES, findProperty, findContact, CONTACT_TYPES, CLIENT_STAGES } from './store.mjs';
 import { competitors } from './data.mjs';
 import { E, ico, money, pct, count, modal, download, fmtDate, today, EMBEDDED } from './ui.mjs';
@@ -18,7 +18,7 @@ export function propertyForm(pid) {
   <label>City, state<input class="field" name="city" required maxlength="100" value="${E(v.city)}" placeholder="e.g. Indianapolis, IN"></label>
   <label>Property type<select name="type" class="select">${['Single family', 'Duplex', 'Triplex', 'Fourplex', 'Multifamily (5+)', 'Condo', 'Townhouse', 'Land', 'Commercial'].map(t => opt(t, v.type)).join('')}</select></label>
   ${p ? '' : `<label>Purchase price ($)<input class="field" type="number" min="1" max="1000000000" step="any" name="price" required></label><label>Monthly rent estimate ($)<input class="field" type="number" min="0" max="10000000" step="any" name="rent" required></label><label>Renovation budget ($)<input class="field" type="number" min="0" step="any" name="rehab" value="0" required></label><label>After-repair value ($, optional)<input class="field" type="number" min="0" step="any" name="arv" placeholder="Defaults to price + renovation"></label>`}
-  <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip'].map(s => opt(s, v.strategy, strategyName(s))).join('')}</select></label>
+  <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => opt(s, v.strategy, strategyName(s))).join('')}</select></label>
   <label>Linked person<select class="select" name="contact"><option value="">No person linked</option>${state.contacts.map(c => opt(c.id, v.contact, c.name)).join('')}</select></label>
   <label>Bedrooms<input class="field" type="number" min="0" max="500" name="beds" value="${v.beds}" required></label>
   <label>Bathrooms<input class="field" type="number" min="0" max="500" step=".5" name="baths" value="${v.baths}" required></label>
@@ -46,7 +46,7 @@ export function contactForm(cid) {
   <label>Timeline<select class="select" name="timeline">${['', '0–3 months', '3–6 months', '6–12 months', '12+ months'].map(v => opt(v, c.timeline, v || 'Not set')).join('')}</select></label>
   <label>Minimum bedrooms<input class="field" name="minBeds" type="number" value="${c.minBeds || ''}" min="0" max="20"></label></div></fieldset>
   <fieldset class="full sub-fields" data-for="investor"><legend>Investment criteria</legend><div class="dialog-form">
-  <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip'].map(s => opt(s, c.strategy, strategyName(s))).join('')}</select></label>
+  <label>Strategy<select class="select" name="strategy">${['Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => opt(s, c.strategy, strategyName(s))).join('')}</select></label>
   <label>Target cash-on-cash (%)<input class="field" name="minCoc" type="number" min="0" max="1000" value="${c.minCoc}" step="any"></label></div></fieldset>
   <label class="full">Notes<textarea class="field" name="note" rows="3" maxlength="3000">${E(c.note)}</textarea></label></div>
   ${linked.length ? `<div class="linked-deals"><h3>Transactions</h3>${linked.map(d => `<button type="button" class="client-chip" data-action="open-deal" data-id="${d.id}"><span><b>${E(d.name)}</b><small>${E(d.stage)} · ${money(d.price || d.listPrice)}</small></span></button>`).join('')}</div>` : ''}
@@ -87,10 +87,10 @@ export function contactMatches(cid) {
   }
   const list = state.properties.filter(p => p.stage !== 'Closed').map(p => {
     const a = analyze(withDefaults(p.assumptions));
-    const checks = [['Market', !!c.market && p.city.toLowerCase().includes(c.market.toLowerCase())], ['Price', p.assumptions.price <= c.budget], ['Strategy', p.strategy === c.strategy], ...(c.strategy !== 'Flip' ? [['Return', a.coc != null && a.coc >= c.minCoc]] : [])];
+    const checks = [['Market', !!c.market && p.city.toLowerCase().includes(c.market.toLowerCase())], ['Price', p.assumptions.price <= c.budget], ['Strategy', p.strategy === c.strategy], ...(!['Flip', 'Wholesale'].includes(c.strategy) ? [['Return', a.coc != null && a.coc >= c.minCoc]] : [])];
     return { p, checks, score: checks.filter(x => x[1]).length / checks.length };
   }).sort((x, y) => y.score - x.score);
-  modal(`Matching deals · ${c.name}`, `<p class="small muted">Criteria: ${E(c.market || 'any market')}, up to ${money(c.budget)}, ${E(strategyName(c.strategy))}${c.strategy !== 'Flip' ? `, cash-on-cash ≥ ${c.minCoc}%` : ''}.</p>${list.map(({ p, checks, score }) => `<div class="match match-row"><img src="${photoSrc(p)}" alt=""><div><strong>${E(p.address)} · ${money(p.assumptions.price)}</strong><div class="pill-row">${checks.map(([label, ok]) => `<span class="tag ${ok ? '' : 'amber'}">${ok ? '✓' : '✗'} ${label}</span>`).join('')}</div><button class="text-button" data-action="modal-deal" data-id="${p.id}">Review this property</button></div><b class="score">${Math.round(score * 100)}%</b></div>`).join('') || '<p class="muted">No active properties.</p>'}`);
+  modal(`Matching deals · ${c.name}`, `<p class="small muted">Criteria: ${E(c.market || 'any market')}, up to ${money(c.budget)}, ${E(strategyName(c.strategy))}${!['Flip', 'Wholesale'].includes(c.strategy) ? `, cash-on-cash ≥ ${c.minCoc}%` : ''}.</p>${list.map(({ p, checks, score }) => `<div class="match match-row"><img src="${photoSrc(p)}" alt=""><div><strong>${E(p.address)} · ${money(p.assumptions.price)}</strong><div class="pill-row">${checks.map(([label, ok]) => `<span class="tag ${ok ? '' : 'amber'}">${ok ? '✓' : '✗'} ${label}</span>`).join('')}</div><button class="text-button" data-action="modal-deal" data-id="${p.id}">Review this property</button></div><b class="score">${Math.round(score * 100)}%</b></div>`).join('') || '<p class="muted">No active properties.</p>'}`);
 }
 
 export function photoDialog(pid) {
@@ -113,8 +113,9 @@ export function settingsDialog() {
 export function palette() {
   modal('Quick find', `<input class="field palette-input" id="palette-input" placeholder="Search properties, people, actions or pages…" autocomplete="off"><div id="palette-results" class="palette-results" role="listbox"></div><p class="micro muted" style="margin-top:10px">↑ ↓ to move · Enter to open · Esc to close</p>`);
   paletteResults('');
+  document.getElementById('palette-input')?.focus(); // opened to type, so bring up the keyboard
 }
-const PAGES = [['overview', 'Overview'], ['contacts', 'Clients'], ['transactions', 'Transactions'], ['opportunities', 'Properties'], ['lab', 'Deal analysis'], ['pipeline', 'Acquisitions'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['calculators', 'Calculators']];
+const PAGES = [['overview', 'Overview'], ['contacts', 'Clients'], ['transactions', 'Transactions'], ['opportunities', 'Properties'], ['map', 'Map'], ['lab', 'Deal analysis'], ['pipeline', 'Acquisitions'], ['tasks', 'Next actions'], ['compare', 'Compare'], ['portfolio', 'Portfolio'], ['calculators', 'Calculators']];
 export function paletteItems(q) {
   q = q.toLowerCase().trim();
   const items = [
@@ -150,12 +151,13 @@ export function brief(pid) {
 
 export function briefHtml(pid) {
   const p = findProperty(pid), a = withDefaults(p.assumptions), r = analyze(a), c = findContact(p.contact);
-  const t = p.strategy, b = brrrr(a), f = flip(a), pr = t !== 'Flip' ? project(a) : null, cv = compValue(p.comps || [], p.sqft);
-  const kpis = t === 'Flip' ? [['Project profit', money(f.profit)], ['Return on cash', pct(f.roi)], ['Annualized', pct(f.annualized)], ['Cash needed', money(f.cashNeeded)]]
+  const t = p.strategy, b = brrrr(a), f = flip(a), ws = wholesale(a), pr = ['Rental', 'BRRRR'].includes(t) ? project(a) : null, cv = compValue(p.comps || [], p.sqft);
+  const kpis = t === 'Wholesale' ? [['Max allowable offer', money(ws.mao)], ['Your net fee', money(ws.profit)], ['Spread', money(ws.spread)], ['Cash at risk', money(ws.atRisk)]]
+    : t === 'Flip' ? [['Project profit', money(f.profit)], ['Return on cash', pct(f.roi)], ['Annualized', pct(f.annualized)], ['Cash needed', money(f.cashNeeded)]]
     : t === 'BRRRR' ? [['Cash left in deal', money(Math.max(0, b.cashLeft))], ['Cash flow after refi', money(b.monthly) + '/mo'], ['Cash-on-cash', b.infinite ? '∞' : pct(b.coc)], ['Capital recovered', pct(b.recovered, 0)]]
       : [['Monthly cash flow', money(r.monthly)], ['Cash-on-cash', pct(r.coc)], ['Cap rate', pct(r.capRate)], [`${a.holdYears}-yr IRR`, pct(pr.irr)]];
-  const sc = ['downside', 'base', 'upside'].map(k => { const s = scenario(a, k); return [k, t === 'Flip' ? money(flip(s).profit) : t === 'BRRRR' ? money(brrrr(s).monthly) : money(analyze(s).monthly)]; });
-  const used = Object.entries(FIELDS).filter(([k]) => t === 'Flip' ? ['price', 'closing', 'rehab', 'arv', 'flipLoanPct', 'flipRate', 'flipPoints', 'selling', 'holding', 'holdMonths'].includes(k) : !['flipLoanPct', 'flipRate', 'flipPoints', 'holding', 'holdMonths', ...(t === 'Rental' ? ['refiLtv', 'refiRate', 'refiYears', 'refiClosing', 'refiMonths'] : [])].includes(k));
+  const sc = ['downside', 'base', 'upside'].map(k => { const s = scenario(a, k); return [k, t === 'Wholesale' ? money(wholesale(s).profit) : t === 'Flip' ? money(flip(s).profit) : t === 'BRRRR' ? money(brrrr(s).monthly) : money(analyze(s).monthly)]; });
+  const used = Object.entries(FIELDS).filter(([k]) => t === 'Wholesale' ? ['price', 'arv', 'rehab', 'assignFee', 'wsRule', 'emd', 'wsCosts'].includes(k) : t === 'Flip' ? ['price', 'closing', 'rehab', 'arv', 'flipLoanPct', 'flipRate', 'flipPoints', 'selling', 'holding', 'holdMonths'].includes(k) : !['flipLoanPct', 'flipRate', 'flipPoints', 'holding', 'holdMonths', 'assignFee', 'wsRule', 'emd', 'wsCosts', ...(t === 'Rental' ? ['refiLtv', 'refiRate', 'refiYears', 'refiClosing', 'refiMonths'] : [])].includes(k));
   const tasks = state.tasks.filter(x => x.property === p.id && !x.done);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${E(p.address)} · Keyline brief</title><style>
   @page{size:letter;margin:14mm}*{box-sizing:border-box}body{font:12px/1.5 'DM Sans',system-ui,sans-serif;color:#1c2e2b;margin:0;padding:24px;max-width:820px;margin:auto}
@@ -169,9 +171,9 @@ export function briefHtml(pid) {
   <div class="brand">keyline · property decision brief</div><div class="head" style="margin-top:10px"><img src="${photoSrc(p)}" alt=""><div><h1>${E(p.address)}</h1><div class="muted">${E(p.city)} · ${E(p.type)} · ${p.beds} bd · ${p.baths} ba · ${count(p.sqft)} sqft${p.year ? ' · built ' + p.year : ''}</div><div style="margin-top:6px"><b>${E(strategyName(t))}</b> · Stage: ${E(p.stage)} · Prepared ${new Date().toLocaleDateString()}${c ? ` · Contact: ${E(c.name)}` : ''}</div></div></div>
   <div class="kpis">${kpis.map(([l, v]) => `<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>
   <div class="cols"><div><h2>Assumptions</h2><table>${used.map(([k, [label, unit]]) => `<tr><td>${label.replace(/[¹²³]/g, '')}</td><td>${unit === '$' ? money(a[k]) : `${a[k]} ${unit}`}</td></tr>`).join('')}${t === 'Flip' ? `<tr><td>Lender funds renovation</td><td>${a.flipRehabFinanced ? 'Yes' : 'No'}</td></tr>` : ''}</table></div>
-  <div><h2>${t === 'Flip' ? 'Profit' : 'Operating'} summary</h2><table>${t === 'Flip' ? `<tr><td>Sale value</td><td>${money(a.arv)}</td></tr><tr><td>Purchase + closing</td><td>${money(-(a.price + a.closing))}</td></tr><tr><td>Renovation</td><td>${money(-a.rehab)}</td></tr><tr><td>Carry</td><td>${money(-f.holding)}</td></tr><tr><td>Loan points + interest</td><td>${money(-(f.points + f.interest))}</td></tr><tr><td>Selling costs</td><td>${money(-f.saleCosts)}</td></tr><tr><td><b>Profit</b></td><td><b>${money(f.profit)}</b></td></tr>`
+  <div><h2>${t === 'Wholesale' ? 'Assignment' : t === 'Flip' ? 'Profit' : 'Operating'} summary</h2><table>${t === 'Wholesale' ? `<tr><td>After-repair value</td><td>${money(a.arv)}</td></tr><tr><td>Buyer ceiling (${a.wsRule}%) − repairs</td><td>${money(ws.buyerMax)}</td></tr><tr><td>Contract price</td><td>${money(-a.price)}</td></tr><tr><td>Spread</td><td>${money(ws.spread)}</td></tr><tr><td>Assignment fee</td><td>${money(ws.fee)}</td></tr><tr><td>Your costs</td><td>${money(-a.wsCosts)}</td></tr><tr><td><b>Net to you</b></td><td><b>${money(ws.profit)}</b></td></tr>` : t === 'Flip' ? `<tr><td>Sale value</td><td>${money(a.arv)}</td></tr><tr><td>Purchase + closing</td><td>${money(-(a.price + a.closing))}</td></tr><tr><td>Renovation</td><td>${money(-a.rehab)}</td></tr><tr><td>Carry</td><td>${money(-f.holding)}</td></tr><tr><td>Loan points + interest</td><td>${money(-(f.points + f.interest))}</td></tr><tr><td>Selling costs</td><td>${money(-f.saleCosts)}</td></tr><tr><td><b>Profit</b></td><td><b>${money(f.profit)}</b></td></tr>`
     : `<tr><td>Gross rent / yr</td><td>${money(r.gross)}</td></tr><tr><td>Vacancy</td><td>${money(-r.vacancyLoss)}</td></tr><tr><td>Operating expenses</td><td>${money(-r.operating)}</td></tr><tr><td><b>NOI</b></td><td><b>${money(r.noi)}</b></td></tr><tr><td>Debt service${t === 'BRRRR' ? ' (after refi)' : ''}</td><td>${money(-(t === 'BRRRR' ? b.newDebtMonthly * 12 : r.debt))}</td></tr><tr><td>CapEx reserve</td><td>${money(-r.capex)}</td></tr><tr><td><b>Annual cash flow</b></td><td><b>${money(t === 'BRRRR' ? b.cashflow : r.cashflow)}</b></td></tr><tr><td>DSCR</td><td>${r.dscr == null ? '—' : r.dscr.toFixed(2) + '×'}</td></tr><tr><td>1% rule</td><td>${pct(r.onePercent, 2)}</td></tr>`}</table>
-  <h2>Scenarios</h2><table>${sc.map(([k, v]) => `<tr><td>${k[0].toUpperCase() + k.slice(1)}</td><td>${v}${t === 'Flip' ? '' : '/mo'}</td></tr>`).join('')}</table></div></div>
+  <h2>Scenarios</h2><table>${sc.map(([k, v]) => `<tr><td>${k[0].toUpperCase() + k.slice(1)}</td><td>${v}${['Rental', 'BRRRR'].includes(t) ? '/mo' : ''}</td></tr>`).join('')}</table></div></div>
   ${pr ? `<h2>${a.holdYears}-year projection</h2><table><tr><th>Year</th><th>Cash flow</th><th>Loan balance</th><th>Value</th><th>Equity</th></tr>${pr.rows.filter(x => x.year === 1 || x.year % 2 === 0 || x.year === pr.rows.length).map(x => `<tr><td>${x.year}</td><td>${money(x.cashflow)}</td><td>${money(x.balance)}</td><td>${money(x.value)}</td><td>${money(x.equity)}</td></tr>`).join('')}</table><p class="muted">IRR ${pct(pr.irr)} · equity multiple ${pr.equityMultiple == null ? '—' : pr.equityMultiple.toFixed(2) + '×'} · total profit ${money(pr.totalProfit)}. Appreciation ${a.appreciation}%/yr, rent growth ${a.rentGrowth}%/yr, expense growth ${a.expenseGrowth}%/yr.</p>` : ''}
   ${cv ? `<h2>Comparable sales</h2><table><tr><th>Address</th><th>Sold</th><th>Price</th><th>$ / sqft</th></tr>${p.comps.map(x => `<tr><td>${E(x.address)}</td><td>${fmtDate(x.date)}</td><td>${money(x.price)}</td><td>${money(x.price / x.sqft)}</td></tr>`).join('')}</table><p class="muted">Median ${money(cv.median)}/sqft → ${money(cv.value)} for ${count(p.sqft)} sqft.</p>` : ''}
   <h2>Notes & next actions</h2><p>${E(p.note || '—')}</p>${tasks.length ? `<ul>${tasks.map(x => `<li>${E(x.title)}${x.due ? ` (due ${fmtDate(x.due)})` : ''}${x.detail ? ` — ${E(x.detail)}` : ''}</li>`).join('')}</ul>` : ''}
@@ -188,8 +190,8 @@ export function briefText(pid) {
 
 // ---------- Exports ----------
 export function exportCSV() {
-  const cols = ['Address', 'City', 'Type', 'Beds', 'Baths', 'Sqft', 'Strategy', 'Stage', 'Price', 'Monthly rent', 'ARV', 'Renovation', 'Monthly cash flow', 'Cash-on-cash %', 'Cap rate %', 'Flip profit', 'BRRRR cash left', 'Linked person', 'Source'];
-  const rows = state.properties.map(p => { const a = withDefaults(p.assumptions), r = analyze(a); return [p.address, p.city, p.type, p.beds, p.baths, p.sqft, p.strategy, p.stage, a.price, a.rent, a.arv, a.rehab, r.monthly.toFixed(2), r.coc?.toFixed(2) ?? '', r.capRate.toFixed(2), flip(a).profit.toFixed(2), Math.max(0, brrrr(a).cashLeft).toFixed(2), findContact(p.contact)?.name || '', p.source]; });
+  const cols = ['Address', 'City', 'Type', 'Beds', 'Baths', 'Sqft', 'Strategy', 'Stage', 'Price', 'Monthly rent', 'ARV', 'Renovation', 'Monthly cash flow', 'Cash-on-cash %', 'Cap rate %', 'Flip profit', 'BRRRR cash left', 'Wholesale net fee', 'Linked person', 'Source'];
+  const rows = state.properties.map(p => { const a = withDefaults(p.assumptions), r = analyze(a); return [p.address, p.city, p.type, p.beds, p.baths, p.sqft, p.strategy, p.stage, a.price, a.rent, a.arv, a.rehab, r.monthly.toFixed(2), r.coc?.toFixed(2) ?? '', r.capRate.toFixed(2), flip(a).profit.toFixed(2), Math.max(0, brrrr(a).cashLeft).toFixed(2), wholesale(a).profit.toFixed(2), findContact(p.contact)?.name || '', p.source]; });
   const safe = v => { let s = String(v ?? ''); if (/^[=+@\t\r]/.test(s) || (/^-\D/.test(s))) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   download([cols, ...rows].map(row => row.map(safe).join(',')).join('\r\n'), `keyline-properties-${today()}.csv`, 'text/csv');
 }

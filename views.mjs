@@ -1,5 +1,5 @@
 // Page renderers for everything except the deal lab.
-import { analyze, brrrr, flip, balanceAfter, withDefaults } from './finance.mjs';
+import { analyze, brrrr, flip, wholesale, balanceAfter, withDefaults } from './finance.mjs';
 import { state, ui, STAGES, findContact } from './store.mjs';
 import { competitors } from './data.mjs';
 import { E, ico, money, pct, compact, count, initials, ago, tone, today } from './ui.mjs';
@@ -10,6 +10,7 @@ import { agentOverview, agentTotals, upcomingDates, staleClients } from './agent
 /** Headline numbers for a property under its saved strategy. */
 export function headline(p) {
   const a = withDefaults(p.assumptions);
+  if (p.strategy === 'Wholesale') { const w = wholesale(a); return { primary: w.profit, primaryLabel: 'Est. net assignment fee', secondary: w.priceToArv, secondaryLabel: 'Price / ARV', ranking: w.profit }; }
   if (p.strategy === 'Flip') { const f = flip(a); return { primary: f.profit, primaryLabel: 'Est. project profit', secondary: f.roi, secondaryLabel: 'Return on cash', ranking: f.profit }; }
   if (p.strategy === 'BRRRR') { const b = brrrr(a); return { primary: b.monthly, primaryLabel: 'Cash flow after refi', secondary: b.infinite ? Infinity : b.coc, secondaryLabel: 'Cash-on-cash', ranking: b.monthly * 12 }; }
   const r = analyze(a);
@@ -85,13 +86,14 @@ export function opportunities() {
   const sorters = { price: (a, b) => a.assumptions.price - b.assumptions.price, return: (a, b) => headline(b).ranking - headline(a).ranking, newest: (a, b) => (b.created || '').localeCompare(a.created || '') };
   if (sorters[f.sort]) list = [...list].sort(sorters[f.sort]);
   return `<div class="page-heading"><div><h1>Properties</h1><p>Every property you are evaluating, listing or own, with its numbers one click away.</p></div><div class="button-row">${ui.compare.length ? `<button class="button lime" data-action="nav" data-view="compare">${ico('compare')}Compare ${ui.compare.length}</button>` : ''}<button class="button" data-action="export-csv">${ico('download')}CSV</button><button class="button primary" data-action="new-property">${ico('plus')}Add</button></div></div>
-  <div class="toolbar"><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip'].map(s => `<button class="filter ${f.strategy === s ? 'active' : ''}" data-action="filter" data-value="${s}" aria-pressed="${f.strategy === s}">${s === 'All' ? 'All' : strategyName(s)}</button>`).join('')}</div>
+  <div class="toolbar"><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<button class="filter ${f.strategy === s ? 'active' : ''}" data-action="filter" data-value="${s}" aria-pressed="${f.strategy === s}">${s === 'All' ? 'All' : strategyName(s)}</button>`).join('')}</div>
   <select class="select" id="market-filter" aria-label="Filter market">${['All markets', ...new Set(state.properties.map(p => p.city))].map(c => `<option ${f.city === c ? 'selected' : ''}>${E(c)}</option>`).join('')}</select>
   <select class="select" id="stage-filter" aria-label="Filter stage">${['All stages', ...STAGES].map(s => `<option ${f.stage === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
   <button class="button ${f.saved ? 'lime' : ''}" data-action="saved-filter" aria-pressed="${f.saved}">${ico('bookmark')}Saved</button>
   <select class="select" id="sort-filter" aria-label="Sort properties"><option value="recent" ${f.sort === 'recent' ? 'selected' : ''}>Workspace order</option><option value="return" ${f.sort === 'return' ? 'selected' : ''}>Best return</option><option value="price" ${f.sort === 'price' ? 'selected' : ''}>Lowest price</option></select>
   <label class="inline-search">${ico('search')}<input id="property-search" placeholder="Address, city, notes…" value="${E(f.query)}" aria-label="Search properties"></label>
   <span class="result-count">${list.length} ${list.length === 1 ? 'property' : 'properties'}</span></div>
+  ${ui.compare.length ? `<button class="m-only compare-bar" data-action="nav" data-view="compare">${ico('compare')}<span><b>Compare ${ui.compare.length} selected</b><small>${ui.compare.length < 2 ? 'Select one more property' : 'Open side-by-side view'}</small></span>${ico('arrow')}</button>` : ''}
   <div class="property-grid">${list.length ? list.map(card).join('') : `<div class="empty"><h3>No properties match.</h3><p>Try another market or clear your filters.</p><button class="button" style="margin-top:15px" data-action="clear-filters">Clear filters</button></div>`}</div>${disclaimer()}`;
 }
 
@@ -101,7 +103,7 @@ export function pipeline() {
     const ps = state.properties.filter(p => p.stage === ui.acqStage);
     return `<div class="m-only"><div class="chips" role="tablist">${STAGES.map(s => `<button role="tab" class="chip ${ui.acqStage === s ? 'on' : ''}" data-action="acq-stage-tab" data-value="${s}">${s}<span>${state.properties.filter(p => p.stage === s).length}</span></button>`).join('')}</div>
     <div class="m-stage-total"><span>${ps.length} ${ps.length === 1 ? 'property' : 'properties'}</span><b class="mono">${compact(ps.reduce((n, p) => n + p.assumptions.price, 0))}</b></div>
-    <div class="m-list">${ps.map(p => { const h = headline(p); return `<button class="m-row" data-action="deal" data-id="${p.id}"><img class="m-thumb" src="${photoSrc(p)}" alt=""><span class="m-row-main"><b>${E(p.address)}</b><small>${E(p.city)} · ${E(strategyName(p.strategy))}</small></span><span class="m-row-side"><b class="mono">${compact(p.assumptions.price)}</b><small class="${tone(h.primary)}">${money(h.primary)}${p.strategy === 'Flip' ? '' : '/mo'}</small></span></button>`; }).join('') || '<p class="empty-cell">No properties in this stage.</p>'}</div></div>`; })()}
+    <div class="m-list">${ps.map(p => { const h = headline(p); return `<button class="m-row" data-action="deal" data-id="${p.id}"><img class="m-thumb" src="${photoSrc(p)}" alt=""><span class="m-row-main"><b>${E(p.address)}</b><small>${E(p.city)} · ${E(strategyName(p.strategy))}</small></span><span class="m-row-side"><b class="mono">${compact(p.assumptions.price)}</b><small class="${tone(h.primary)}">${money(h.primary)}${['Rental', 'BRRRR'].includes(p.strategy) ? '/mo' : ''}</small></span></button>`; }).join('') || '<p class="empty-cell">No properties in this stage.</p>'}</div></div>`; })()}
   <div class="pipeline d-only">${STAGES.map(s => {
     const ps = state.properties.filter(p => p.stage === s);
     return `<section class="column" data-stage="${s}"><div class="column-head">${s}<span>${ps.length}</span></div><div class="column-total">${compact(ps.reduce((n, p) => n + p.assumptions.price, 0))}</div>${ps.map(p => {
@@ -132,7 +134,7 @@ export function contacts() {
 export function compare() {
   const ps = ui.compare.map(id => state.properties.find(p => p.id === id)).filter(Boolean);
   if (ps.length < 2) {
-    return `<div class="page-heading"><div><h1>Compare</h1><p>Select two to four properties.</p></div></div><div class="compare-pick">${state.properties.map(p => `<label class="pick ${ui.compare.includes(p.id) ? 'on' : ''}"><input type="checkbox" data-compare="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''}><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)} · ${money(p.assumptions.price)}</small></span></label>`).join('')}</div>${disclaimer()}`;
+    return `<div class="page-heading"><div><h1>Compare</h1><p class="keep">Select two to four properties to compare.</p></div></div><div class="compare-pick">${state.properties.map(p => `<label class="pick ${ui.compare.includes(p.id) ? 'on' : ''}"><input type="checkbox" data-compare="${p.id}" ${ui.compare.includes(p.id) ? 'checked' : ''}><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)} · ${money(p.assumptions.price)}</small></span></label>`).join('')}</div>${disclaimer()}`;
   }
   const rows = ps.map(p => { const a = withDefaults(p.assumptions); return { p, a, r: analyze(a), b: brrrr(a), f: flip(a) }; });
   const metrics = [
@@ -140,9 +142,15 @@ export function compare() {
     ['Monthly rent', x => x.a.rent, money, 'high'], ['Cash invested', x => x.r.cash, money, 'low'], ['Monthly cash flow', x => x.r.monthly, money, 'high'], ['Cash-on-cash', x => x.r.coc, v => pct(v), 'high'],
     ['Cap rate', x => x.r.capRate, v => pct(v), 'high'], ['DSCR', x => x.r.dscr, v => (v == null ? '—' : v.toFixed(2) + '×'), 'high'], ['1% rule', x => x.r.onePercent, v => pct(v, 2), 'high'],
     ['BRRRR cash left', x => Math.max(0, x.b.cashLeft), money, 'low'], ['Flip profit', x => x.f.profit, money, 'high'], ['Flip return on cash', x => x.f.roi, v => pct(v), 'high'],
+    ['Wholesale net fee', x => wholesale(x.a).profit, money, 'high'],
   ];
-  return `<div class="page-heading"><div><h1>Compare</h1><p>The best value in each row is highlighted. All figures use saved assumptions.</p></div><button class="button" data-action="clear-compare">Clear selection</button></div>
-  <div class="table-wrap"><table class="data-table compare-table"><thead><tr><th></th>${rows.map(x => `<th><img src="${photoSrc(x.p)}" alt=""><button class="property-address" data-action="deal" data-id="${x.p.id}">${E(x.p.address)}</button><small>${E(x.p.city)}</small></th>`).join('')}</tr></thead>
+  const bestOf = (vals, better) => { const nums = vals.filter(x => typeof x === 'number' && Number.isFinite(x)); return better && nums.length > 1 ? (better === 'high' ? Math.max(...nums) : Math.min(...nums)) : null; };
+  const phone = `<div class="m-only m-compare"><div class="cmp-heads" style="--n:${rows.length}">${rows.map((x, i) => `<button class="cmp-head" data-action="deal" data-id="${x.p.id}"><img src="${photoSrc(x.p)}" alt=""><span class="cmp-n">${i + 1}</span><b>${E(x.p.address)}</b><small>${E(x.p.city)}</small></button>`).join('')}</div>
+  ${metrics.map(([label, get, fmt = val => E(val), better]) => { const vals = rows.map(get), best = bestOf(vals, better);
+    return `<div class="cmp-row"><div class="cmp-label">${label}</div><div class="cmp-vals" style="--n:${Math.min(rows.length, 2)}">${vals.map((val, i) => `<div class="cmp-val ${best != null && val === best ? 'best' : ''}"><span class="cmp-n">${i + 1}</span><b class="${typeof val === 'number' && /flow|profit/i.test(label) ? tone(val) : ''}">${fmt(val)}</b>${best != null && val === best ? '<em>Best</em>' : ''}</div>`).join('')}</div></div>`; }).join('')}
+  <button class="button cmp-clear" data-action="clear-compare">Clear selection</button></div>`;
+  return `<div class="page-heading"><div><h1>Compare</h1><p class="keep">The best value in each row is marked. All figures use saved assumptions.</p></div><button class="button" data-action="clear-compare">Clear selection</button></div>
+  ${phone}<div class="table-wrap d-only"><table class="data-table compare-table"><thead><tr><th></th>${rows.map(x => `<th><img src="${photoSrc(x.p)}" alt=""><button class="property-address" data-action="deal" data-id="${x.p.id}">${E(x.p.address)}</button><small>${E(x.p.city)}</small></th>`).join('')}</tr></thead>
   <tbody>${metrics.map(([label, get, fmt = v => E(v), better]) => {
     const vals = rows.map(get);
     const nums = vals.filter(v => typeof v === 'number' && Number.isFinite(v));
@@ -171,7 +179,15 @@ export function portfolio() {
   const t = portfolioTotals();
   return `<div class="page-heading"><div><h1>Portfolio</h1><p>Owned properties: forecast versus recorded actuals.</p></div><button class="button" data-action="nav" data-view="pipeline">${ico('pipeline')}Pipeline</button></div>
   <div class="kpis">${stat('Estimated value', compact(t.value), `${t.count} ${t.count === 1 ? 'property' : 'properties'}`, 'building')}${stat('Loan balances', compact(t.debt), 'Amortized from acquisition date', 'key')}${stat('Equity', compact(t.equity), t.value ? `${pct(t.equity / t.value * 100, 0)} of property value` : '—', 'wallet')}${stat('Actual cash flow', money(t.monthly) + '<small>/mo</small>', `Forecast ${money(t.forecast)}/mo · ${t.monthly >= t.forecast ? 'ahead' : 'behind'} by ${money(Math.abs(t.monthly - t.forecast))}`, 'chart')}</div>
-  ${owned.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Property</th><th>Acquired</th><th>Value</th><th>Equity</th><th>Forecast cash flow</th><th>Actual cash flow</th><th>Variance</th><th></th></tr></thead><tbody>${owned.map(p => {
+  ${owned.length ? `<div class="m-only m-cards">${owned.map(p => {
+    const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
+    const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
+    const val = act.value || a.arv || a.price, bal = balanceAfter(r.principal, a.rate, a.years, months);
+    const actual = act.rent ? act.rent - (act.expenses || 0) - r.debtMonthly : null, diff = actual == null ? null : actual - r.monthly;
+    return `<div class="card port-card"><button class="port-head" data-action="deal" data-id="${p.id}"><img src="${photoSrc(p)}" alt=""><span><b>${E(p.address)}</b><small>${E(p.city)}${act.acquired ? ' · acquired ' + E(act.acquired) : ''}</small></span>${ico('arrow')}</button>
+    <div class="port-grid"><div><small>Value</small><b>${money(val)}</b></div><div><small>Equity</small><b>${money(val - bal)}</b></div><div><small>Forecast</small><b>${money(r.monthly)}<span>/mo</span></b></div><div><small>Actual</small><b class="${tone(actual)}">${actual == null ? '—' : money(actual) + '<span>/mo</span>'}</b></div></div>
+    <div class="port-foot">${diff == null ? '<span class="muted small">No actuals recorded yet</span>' : `<span class="delta ${diff >= 0 ? 'good' : 'bad'}">${diff >= 0 ? '▲' : '▼'} ${money(Math.abs(diff))}/mo ${diff >= 0 ? 'ahead of' : 'behind'} forecast</span>`}<button class="button small" data-action="edit-actuals" data-id="${p.id}">Record actuals</button></div></div>`; }).join('')}</div>
+  <div class="table-wrap d-only"><table class="data-table"><thead><tr><th>Property</th><th>Acquired</th><th>Value</th><th>Equity</th><th>Forecast cash flow</th><th>Actual cash flow</th><th>Variance</th><th></th></tr></thead><tbody>${owned.map(p => {
     const a = withDefaults(p.assumptions), r = analyze(a), act = p.actuals || {};
     const months = act.acquired ? Math.max(0, Math.floor((Date.now() - new Date(act.acquired)) / (30.44 * 864e5))) : 0;
     const bal = balanceAfter(r.principal, a.rate, a.years, months);

@@ -10,6 +10,8 @@ export const DEFAULTS = {
   refiLtv: 75, refiRate: 7, refiYears: 30, refiClosing: 4000, refiMonths: 6,
   // Flip financing (hard money style, interest only)
   flipLoanPct: 0, flipRehabFinanced: 0, flipRate: 11, flipPoints: 2,
+  // Wholesale (assignment of contract)
+  assignFee: 10000, wsRule: 70, wsCosts: 1500, emd: 1000,
 };
 
 /** Fill in any assumption that is missing (older saved records) with defaults. */
@@ -168,6 +170,30 @@ export function flip(input) {
   return { loan, points, interest, profit, cashNeeded, roi, annualized, margin: a.arv > 0 ? profit / a.arv * 100 : null, saleCosts: base.saleCosts, holding: base.holding };
 }
 
+/**
+ * Wholesale: put a property under contract and assign the contract to an investor buyer for a fee.
+ * The buyer's ceiling is ARV × rule% − repairs (the classic 70% rule); your fee comes out of the
+ * spread between that ceiling and your contract price.
+ */
+export function wholesale(input) {
+  const a = withDefaults(input);
+  const buyerMax = a.arv * a.wsRule / 100 - a.rehab;
+  const mao = buyerMax - a.assignFee;
+  const spread = buyerMax - a.price;
+  const fee = Math.max(0, Math.min(a.assignFee, spread));
+  const profit = fee - a.wsCosts;
+  const atRisk = a.emd + a.wsCosts;
+  const buyerPrice = a.price + fee;
+  const buyer = flip({ ...a, price: buyerPrice, flipLoanPct: 0, flipRehabFinanced: 0 });
+  return {
+    buyerMax, mao, spread, fee, profit, atRisk, buyerPrice,
+    roi: atRisk > 0 ? profit / atRisk * 100 : null,
+    buyerProfit: buyer.profit, buyerMargin: buyer.margin,
+    works: spread >= a.assignFee, cut: Math.max(0, a.price - mao),
+    priceToArv: a.arv > 0 ? a.price / a.arv * 100 : null,
+  };
+}
+
 /** Metric used to rank or solve for a strategy. */
 export function metric(a, kind) {
   switch (kind) {
@@ -177,6 +203,7 @@ export function metric(a, kind) {
     case 'brrrrCashflow': return brrrr(a).monthly;
     case 'flipProfit': return flip(a).profit;
     case 'flipRoi': return flip(a).roi;
+    case 'wsProfit': return wholesale(a).profit;
     default: throw new Error(`Unknown metric ${kind}`);
   }
 }
@@ -198,7 +225,7 @@ export function maxOffer(input, kind, target) {
 /** Two-way sensitivity grid: price change (rows) x rent or ARV change (columns). */
 export function sensitivity(input, kind, steps = [-10, -5, 0, 5, 10]) {
   const a = withDefaults(input);
-  const colKey = kind.startsWith('flip') ? 'arv' : 'rent';
+  const colKey = kind.startsWith('flip') || kind.startsWith('ws') ? 'arv' : 'rent';
   return {
     colKey, steps,
     grid: steps.map(dp => steps.map(dc => metric({ ...a, price: a.price * (1 + dp / 100), [colKey]: a[colKey] * (1 + dc / 100) }, kind))),

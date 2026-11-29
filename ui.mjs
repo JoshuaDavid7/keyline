@@ -54,14 +54,37 @@ export function toast(message, action) {
   toast.timer = setTimeout(() => { el.classList.remove('visible'); el.style.pointerEvents = 'none'; }, action ? 7000 : 3600);
 }
 
+/**
+ * Make sure an opened sheet ends up fully on screen even if the device pauses animations
+ * (power saving, background tabs): finish its slide-in after it should have completed.
+ */
+export function settle(el) {
+  clearTimeout(el._settle);
+  el._settle = setTimeout(() => el.getAnimations?.().forEach(a => { try { a.finish(); } catch { /* already done */ } }), 420);
+}
+
 /** Phone layout (bottom tab bar, sheets, card lists). Matches the CSS breakpoint. */
 export const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
 
 export function modal(title, html, wide = false) {
   const d = $('#dialog');
   d.classList.toggle('wide', wide);
+  // Forms and detail views open as tall sheets on phones; short menus stay compact.
+  d.classList.toggle('full', wide || /<form|class="deal-detail"/.test(html));
   d.innerHTML = `<div class="sheet-handle" aria-hidden="true"></div><div class="dialog-head"><h2>${E(title)}</h2><button class="icon-button" data-action="close" aria-label="Close">${ico('close')}</button></div><div class="dialog-body">${html}</div>`;
+  if (isMobile()) {
+    // Phones: put the sheet's buttons right under its title. A bar pinned to the bottom can be hidden
+    // behind Safari's floating address bar. Submit buttons stay linked to their form through form="…".
+    const acts = d.querySelector('.dialog-body .dialog-actions');
+    if (acts) {
+      const form = acts.closest('form');
+      if (form?.id) acts.querySelectorAll('button[type=submit]').forEach(b => b.setAttribute('form', form.id));
+      acts.classList.add('top');
+      d.querySelector('.dialog-head').after(acts);
+    }
+  }
   if (!d.open) d.showModal();
+  settle(d);
   // On phones, don't pop the keyboard up before the person has read the sheet.
   if (!isMobile()) d.querySelector('input:not([type=hidden]),select,textarea')?.focus();
   else d.querySelector('.dialog-body').scrollTop = 0;
@@ -80,6 +103,7 @@ export function ask(message, { confirm = 'Continue', danger = false, title = 'Ar
     d.querySelectorAll('button').forEach(b => { b.onclick = () => done(b.value === 'yes'); });
     d.oncancel = e => { e.preventDefault(); done(false); };
     d.showModal();
+    settle(d);
     if (!isMobile()) d.querySelector('[value=yes]').focus();
   });
 }

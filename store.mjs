@@ -5,7 +5,7 @@ import { withDefaults } from './finance.mjs';
 const KEY = 'keyline:v2';
 const LEGACY_KEY = 'keyline:v1';
 export const STAGES = ['New lead', 'Analyzing', 'Offer', 'Due diligence', 'Closed'];
-export const STRATEGIES = ['Rental', 'BRRRR', 'Flip'];
+export const STRATEGIES = ['Rental', 'BRRRR', 'Flip', 'Wholesale'];
 export const DEAL_STAGES = ['Prospect', 'Active', 'Under contract', 'Closed', 'Lost'];
 export const CLIENT_STAGES = ['New lead', 'Contacted', 'Nurturing', 'Active client', 'Past client'];
 export const CONTACT_TYPES = ['Buyer', 'Seller', 'Buyer & seller', 'Investor', 'Agent', 'Agent-investor', 'Lender', 'Contractor', 'Other'];
@@ -33,6 +33,7 @@ export function migrate(raw) {
     source: str(p.source, 200), note: str(p.note), custom: !!p.custom, updated: p.updated || '', created: p.created || '',
     assumptions: withDefaults(Object.fromEntries(Object.entries(p.assumptions).map(([k, v]) => [k, num(v)]))),
     comps: Array.isArray(p.comps) ? p.comps.map(c => ({ id: str(c.id, 80), address: str(c.address, 160), price: num(c.price), sqft: num(c.sqft), date: str(c.date, 10) })) : [],
+    lat: Number.isFinite(+p.lat) && p.lat !== '' && p.lat != null ? +p.lat : null, lng: Number.isFinite(+p.lng) && p.lng !== '' && p.lng != null ? +p.lng : null,
     actuals: p.actuals ? { acquired: str(p.actuals.acquired, 10), rent: num(p.actuals.rent), expenses: num(p.actuals.expenses), value: num(p.actuals.value) } : null,
   }));
   const contacts = raw.contacts.filter(c => c && c.id).map(c => ({
