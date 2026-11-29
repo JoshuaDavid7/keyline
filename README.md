@@ -38,13 +38,14 @@ Open http://127.0.0.1:4317. The app is buildless and uses browser ES modules. No
 - Address lookup (facts, owner, taxes, last sale), value and rent estimates with comps, listing search and ZIP market stats through RentCast, via your own small server (`server/`) so the API key never reaches the browser. Without a server, clearly labeled demo data is used.
 - Free neighborhood data (Census Reporter: income, home value, rent, population, age, owner share, vacancy) and FEMA flood zone.
 - Property and market maps: MapLibre with OpenFreeMap vector tiles (free, no key), price tags colored by strategy, count bubbles for nearby homes, light and dark map styles.
+- Homes for sale on the map: go to a city, address or ZIP, then "Show homes for sale here" searches the area in view (one request, newest 150 shown); tap a tag to add the home to Properties.
 
 **Everyone**
 - In-app alerts (bell): overdue actions, deadlines, showings, visitors to follow up, price reviews, cold clients, birthdays, home anniversaries, lease renewals, unrecorded months.
 - Reports: production, pipeline, lead sources, activity and portfolio; CSV and print/PDF.
 - Settings: profile and branding (logo on PDFs), commission plan, default assumptions, templates (deadlines, checklists, follow-up plans), property data server, backup and import.
 - CSV import for clients and properties with preview and duplicate checks; CSV exports for clients, properties, transactions, P&L and reports; JSON backup and restore.
-- Getting-started checklist, empty states, a first-run tour that asks "Agent, investor or both?", light and dark themes, phone-first layouts, installable and offline.
+- Getting-started checklist, empty states, a first-run tour that asks "Agent, investor or both?", light and dark themes with a one-tap switch in the top bar, phone-first layouts, installable and offline.
 
 ## Code layout
 

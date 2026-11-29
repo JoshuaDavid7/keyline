@@ -1,11 +1,13 @@
 // Property map and research links.
 // Map: MapLibre GL (loaded on demand from cdnjs) with OpenFreeMap vector tiles (free, no key; OpenStreetMap data).
 // Properties show as price tags colored by strategy. Light and dark map styles follow the app theme.
-// Geocoding: OpenStreetMap Nominatim, only when the person taps "Locate on map" (sends that address to OSM).
+// Homes for sale: "Show homes for sale here" searches the circle around the map view (one property-data request).
+// Geocoding: OpenStreetMap Nominatim, only when the person taps "Locate on map" or uses "Go to" (sends that text to OSM).
 import { state, ui, persist, findProperty } from './store.mjs';
 import { E, ico, money, compact, toast, EMBEDDED, isMobile } from './ui.mjs';
 import { photoSrc, strategyName } from './lab.mjs';
 import { dataPanel, neighborhoodPanel } from './propdata.mjs';
+import { searchListings, isLive } from './realdata.mjs';
 
 const LIB = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.6.0/';
 const STRAT_CLASS = { Rental: 's1', BRRRR: 's2', Flip: 's3', Wholesale: 's4' };
@@ -33,6 +35,30 @@ const isDark = () => document.documentElement.dataset.theme === 'dark' || (!docu
 const styleUrl = () => `https://tiles.openfreemap.org/styles/${isDark() ? 'dark' : 'positron'}`;
 const located = () => state.properties.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng));
 const short = n => (n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `$${Math.round(n / 1e3)}K`);
+const AREA_MAX_MILES = 15, AREA_LIMIT = 150;
+/** Great-circle distance in miles. */
+export function milesBetween(a, b) {
+  const R = 3958.8, rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** Center of the map and the distance (miles) from it to the view's corner. */
+function viewArea(map) {
+  const c = map.getCenter(), b = map.getBounds();
+  return { lat: c.lat, lng: c.lng, radius: milesBetween({ lat: c.lat, lng: c.lng }, { lat: b.getNorth(), lng: b.getEast() }) };
+}
+/** Zoom in around the center until the view is small enough for a homes-for-sale search. */
+function zoomToSearchable(map) {
+  const r = viewArea(map).radius, target = AREA_MAX_MILES * 0.8;
+  if (r > target) map.easeTo({ zoom: Math.min(map.getMaxZoom(), map.getZoom() + Math.log2(r / target)), duration: 600 });
+}
+/** Popup for a home for sale (market search and map). */
+function listingPopup(l) {
+  const dom = Number.isFinite(l.dom) ? ` · ${l.dom} day${l.dom === 1 ? '' : 's'} on market` : '';
+  const by = [l.agent, l.office].filter(Boolean).join(', ');
+  return `<div class="kl-pop"><div class="kl-pop-body"><span class="kl-pop-tag">For sale${dom}</span><b>${E(money(l.price))}</b><small>${E(l.address)}${l.city ? `, ${E(l.city)}` : ''}</small><small>${l.beds ?? '—'} bd · ${l.baths ?? '—'} ba · ${l.sqft ? l.sqft.toLocaleString() : '—'} sqft${l.type ? ` · ${E(l.type)}` : ''}</small>${by ? `<small>Listed by ${E(by)}</small>` : ''}
+  <button class="button primary small" style="margin-top:8px" data-action="add-listing" data-id="${E(l.id)}">Add to Properties</button></div></div>`;
+}
 
 /** A new map in `el`, with zoom buttons and compact attribution. */
 function makeMap(gl, el, opts = {}) {
@@ -67,7 +93,7 @@ function popupHtml(p, headline) {
  * Group markers whose tags would overlap on screen into a count bubble (tap to zoom in); show single price tags otherwise.
  * items: [{ marker, lngLat }]. Re-runs after every zoom or pan.
  */
-function clusterize(gl, map, items, radius = 46) {
+function clusterize(gl, map, items, radius = 46, cls = '') {
   let bubbles = [];
   const run = () => {
     bubbles.forEach(m => m.remove()); bubbles = [];
@@ -82,8 +108,8 @@ function clusterize(gl, map, items, radius = 46) {
       if (single) continue;
       const lng = group.reduce((n, g) => n + g.it.lngLat[0], 0) / group.length, lat = group.reduce((n, g) => n + g.it.lngLat[1], 0) / group.length;
       const el = document.createElement('button');
-      el.type = 'button'; el.className = 'kl-cluster'; el.textContent = group.length;
-      el.setAttribute('aria-label', `${group.length} properties here. Zoom in.`);
+      el.type = 'button'; el.className = `kl-cluster ${cls}`; el.textContent = group.length;
+      el.setAttribute('aria-label', `${group.length} ${cls === 'listing' ? 'homes for sale' : 'properties'} here. Zoom in.`);
       el.addEventListener('click', e => { e.stopPropagation(); const bb = new gl.LngLatBounds(); group.forEach(g => bb.extend(g.it.lngLat)); map.fitBounds(bb, { padding: 90, maxZoom: Math.min(map.getMaxZoom(), map.getZoom() + 4), duration: 600 }); });
       bubbles.push(new gl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map));
     }
@@ -94,10 +120,16 @@ function clusterize(gl, map, items, radius = 46) {
   return run;
 }
 
-/** Start with the credits collapsed behind the (i) button. */
+/** Keep the credits collapsed behind the (i) button: MapLibre opens them by itself when their text first loads. */
 function collapseAttribution(map) {
-  const close = () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
-  map.once('load', close); map.once('idle', close);
+  const box = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+  if (!box) return;
+  let userOpened = false;
+  box.querySelector('.maplibregl-ctrl-attrib-button')?.addEventListener('click', () => { userOpened = true; });
+  // Only touch the class when it's set: any class write triggers the observer again.
+  const close = () => { if (!userOpened && box.classList.contains('maplibregl-compact-show')) box.classList.remove('maplibregl-compact-show'); };
+  new MutationObserver(close).observe(box, { attributes: true, attributeFilter: ['class'] });
+  close();
 }
 
 function fit(gl, map, pts, maxZoom = 13, padding = 60) {
@@ -114,11 +146,12 @@ export function mapView(headline) {
   const f = ui.mapFilter || 'All';
   const list = state.properties.filter(p => f === 'All' || p.strategy === f);
   const missing = list.filter(p => !Number.isFinite(p.lat));
-  return `<div class="page-heading"><div><h1>Map</h1><p class="keep">${located().length} of ${state.properties.length} properties on the map. Tap a price tag for the numbers.</p></div></div>
-  <div class="toolbar"><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<button class="filter ${f === s ? 'active' : ''}" data-action="map-filter" data-value="${s}">${s === 'All' ? 'All' : `<i class="key rect ${STRAT_CLASS[s]}"></i>${strategyName(s)}`}</button>`).join('')}</div></div>
-  <div class="map-layout"><div class="map-canvas card" id="map-canvas" role="region" aria-label="Property map"><div class="map-loading">Loading map…</div><button class="map-fit" type="button" id="map-fit" hidden>${ico('target')}Show all</button></div>
+  return `<div class="page-heading"><div><h1>Map</h1><p class="keep">${state.properties.length ? `${located().length} of ${state.properties.length} saved properties on the map. ` : ''}Zoom in anywhere and tap <b>Show homes for sale here</b> to see live listings${isLive() ? '' : ' (demo data until your property data server is connected)'}.</p></div></div>
+  <div class="toolbar map-toolbar"><form class="map-goto" id="map-goto" role="search"><label class="inline-search">${ico('search')}<input name="place" placeholder="Go to a city, address or ZIP" aria-label="Go to a city, address or ZIP" maxlength="100" autocomplete="off" required></label></form><div class="filters">${['All', 'Rental', 'BRRRR', 'Flip', 'Wholesale'].map(s => `<button class="filter ${f === s ? 'active' : ''}" data-action="map-filter" data-value="${s}">${s === 'All' ? 'All' : `<i class="key rect ${STRAT_CLASS[s]}"></i>${strategyName(s)}`}</button>`).join('')}</div></div>
+  <div class="map-layout"><div class="map-canvas card" id="map-canvas" role="region" aria-label="Property map"><div class="map-loading">Loading map…</div><button class="map-fit" type="button" id="map-fit" hidden>${ico('target')}Show all</button>
+  <div class="map-area" id="map-area" hidden><button type="button" class="map-area-btn" id="map-area-btn">${ico('search')}<span>Show homes for sale here</span></button><button type="button" class="map-area-clear" id="map-area-clear" aria-label="Hide homes for sale" title="Hide homes for sale" hidden>${ico('close')}</button></div></div>
   <div class="map-list">${list.map(p => { const h = headline(p); const has = Number.isFinite(p.lat);
-    return `<div class="map-item" data-map-focus="${has ? p.id : ''}" tabindex="${has ? 0 : -1}"><img src="${photoSrc(p)}" alt=""><div class="map-item-main"><b>${E(p.address)}</b><small><i class="key rect ${STRAT_CLASS[p.strategy]}"></i>${E(strategyName(p.strategy))} · ${compact(p.assumptions.price)} · ${money(h.primary)}${['Rental', 'BRRRR'].includes(p.strategy) ? '/mo' : ''}</small></div>${has ? `<button class="icon-button" data-action="deal" data-id="${p.id}" aria-label="Open ${E(p.address)}">${ico('arrow')}</button>` : `<button class="button small" data-action="locate" data-id="${p.id}">${ico('target')}Locate</button>`}</div>`; }).join('') || '<p class="empty-cell">No properties for this filter.</p>'}</div></div>
+    return `<div class="map-item" data-map-focus="${has ? p.id : ''}" tabindex="${has ? 0 : -1}"><img src="${photoSrc(p)}" alt=""><div class="map-item-main"><b>${E(p.address)}</b><small><i class="key rect ${STRAT_CLASS[p.strategy]}"></i>${E(strategyName(p.strategy))} · ${compact(p.assumptions.price)} · ${money(h.primary)}${['Rental', 'BRRRR'].includes(p.strategy) ? '/mo' : ''}</small></div>${has ? `<button class="icon-button" data-action="deal" data-id="${p.id}" aria-label="Open ${E(p.address)}">${ico('arrow')}</button>` : `<button class="button small" data-action="locate" data-id="${p.id}">${ico('target')}Locate</button>`}</div>`; }).join('') || `<p class="empty-cell">${state.properties.length ? 'No properties for this filter.' : 'No saved properties yet. Homes you add from the map or Market show up here.'}</p>`}</div></div>
   <p class="footnote">${missing.length ? '"Locate" looks up the address with OpenStreetMap\'s free search (only that address is sent). ' : ''}Map data © OpenStreetMap contributors, tiles by OpenFreeMap. To fine-tune a location, drag the pin under Deal analysis → Map & research.</p>`;
 }
 
@@ -146,8 +179,11 @@ export async function showMap(headline) {
       markers.set(p.id, m);
       items.push({ marker: m, lngLat: [p.lng, p.lat] });
     }
-    fit(gl, map, pts);
+    const cam = ui.mapCamera || ui.mapArea?.camera;
+    if (cam) map.jumpTo(cam); else fit(gl, map, pts);
+    map.on('moveend', () => { if (bigMap === map) ui.mapCamera = { center: map.getCenter().toArray(), zoom: map.getZoom() }; });
     clusterize(gl, map, items);
+    areaLayer(gl, map, el, headline);
     const fitBtn = el.querySelector('#map-fit');
     if (pts.length > 1) { fitBtn.hidden = false; fitBtn.onclick = () => { markers.forEach(m => m.getPopup().isOpen() && m.togglePopup()); const b = new gl.LngLatBounds(); pts.forEach(p => b.extend([p.lng, p.lat])); map.fitBounds(b, { padding: isMobile() ? 40 : 60, maxZoom: 13 }); }; }
     document.querySelectorAll('[data-map-focus]').forEach(item => {
@@ -158,6 +194,77 @@ export async function showMap(headline) {
   } catch (err) {
     el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`;
   }
+}
+
+/** Homes for sale around the map view: the pill button, the listing tags and their count bubbles. */
+function areaLayer(gl, map, el, headline) {
+  const box = el.querySelector('#map-area'), pill = el.querySelector('#map-area-btn'), clear = el.querySelector('#map-area-clear');
+  if (!box) return;
+  box.hidden = false;
+  const listingItems = [];
+  const runClusters = clusterize(gl, map, listingItems, 40, 'listing');
+  let searching = false;
+  const view = () => viewArea(map);
+  const moved = () => { const a = ui.mapArea, v = view(); return !a || milesBetween(a, v) > a.radius * 0.3 || Math.abs(v.radius - a.radius) > a.radius * 0.4; };
+  const update = () => {
+    const v = view(), shown = ui.mapArea && !moved(), n = listingItems.length;
+    let text;
+    if (searching) text = 'Searching…';
+    else if (shown) text = `${ui.mapArea.capped ? `Newest ${n}` : n} home${n === 1 ? '' : 's'} for sale${ui.mapArea.source === 'demo' ? ' (demo)' : ''}`;
+    else if (v.radius > AREA_MAX_MILES) text = 'Zoom in to see homes for sale';
+    else text = ui.mapArea ? 'Search this area' : 'Show homes for sale here';
+    pill.querySelector('span').textContent = text;
+    pill.disabled = searching || !!shown;
+    pill.classList.toggle('done', !!shown && !searching);
+    pill.classList.toggle('far', !searching && !shown && v.radius > AREA_MAX_MILES);
+    clear.hidden = !ui.mapArea || searching;
+  };
+  const draw = () => {
+    listingItems.splice(0).forEach(it => it.marker.remove());
+    const saved = new Set(state.properties.map(p => (p.address || '').toLowerCase()));
+    for (const l of ui.mapArea?.results || []) {
+      if (!Number.isFinite(l.lat) || !Number.isFinite(l.lng) || saved.has((l.address || '').toLowerCase())) continue;
+      const popup = new gl.Popup({ offset: 18, maxWidth: '260px', focusAfterOpen: false, className: 'kl-popup' }).setHTML(listingPopup(l));
+      const marker = new gl.Marker({ element: tag(short(l.price), 'listing', `For sale: ${l.address}, ${money(l.price)}`), anchor: 'bottom' }).setLngLat([l.lng, l.lat]).setPopup(popup).addTo(map);
+      listingItems.push({ marker, lngLat: [l.lng, l.lat] });
+    }
+    runClusters();
+    update();
+  };
+  pill.onclick = async () => {
+    const v = view();
+    if (searching) return;
+    if (v.radius > AREA_MAX_MILES) { zoomToSearchable(map); return; }
+    searching = true; update();
+    try {
+      const results = await searchListings({ lat: v.lat, lng: v.lng, radius: Math.max(0.5, v.radius), limit: AREA_LIMIT });
+      const source = results[0]?.source || (isLive() ? 'rentcast' : 'demo');
+      ui.mapArea = { results, source, lat: v.lat, lng: v.lng, radius: v.radius, capped: results.length >= AREA_LIMIT, camera: { center: map.getCenter().toArray(), zoom: map.getZoom() } };
+      if (!results.length) toast('No homes for sale found in this area.');
+      else if (source === 'demo') toast('Demo listings. Connect your property data server in Settings for live homes for sale.');
+    } catch (err) { toast(err.message); }
+    searching = false;
+    if (bigMap === map) draw(); else showMap(headline);
+  };
+  clear.onclick = () => { ui.mapArea = null; draw(); };
+  map.on('moveend', update);
+  draw();
+}
+
+/** Fly the big map to a place typed by the person (OpenStreetMap search). */
+export async function gotoPlace(q) {
+  const map = bigMap;
+  if (!map || !q.trim()) return;
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=${encodeURIComponent(q.trim())}`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Place search failed (${res.status}).`);
+    const [hit] = await res.json();
+    if (!hit) { toast(`Couldn't find "${q.trim()}".`); return; }
+    const [s, n, w, e] = (hit.boundingbox || []).map(Number);
+    if ([s, n, w, e].every(Number.isFinite) && (n - s > 0.004 || e - w > 0.004)) map.fitBounds([[w, s], [e, n]], { padding: 30, maxZoom: 14, duration: 0 });
+    else map.jumpTo({ center: [+hit.lon, +hit.lat], zoom: 15 });
+    zoomToSearchable(map); // ready for "Show homes for sale here"
+  } catch (err) { toast(err.message || 'Place search is unavailable right now.'); }
 }
 
 // ---------------------------------------------------------------- Geocoding
@@ -236,10 +343,10 @@ export async function showMarketMap(items) {
     const items = [];
     for (const l of pts) {
       const node = tag(short(l.price), 'listing', `${l.address}, ${money(l.price)}`);
-      const popup = new gl.Popup({ offset: 18, maxWidth: '250px', focusAfterOpen: false, className: 'kl-popup' }).setHTML(`<div class="kl-pop-body"><b>${E(money(l.price))}</b><small>${E(l.address)}</small><small>${l.beds ?? '—'} bd · ${l.baths ?? '—'} ba · ${l.sqft ? l.sqft.toLocaleString() : '—'} sqft</small><button class="button primary small" data-action="add-listing" data-id="${E(l.id)}">Add to Properties</button></div>`);
+      const popup = new gl.Popup({ offset: 18, maxWidth: '260px', focusAfterOpen: false, className: 'kl-popup' }).setHTML(listingPopup(l));
       items.push({ marker: new gl.Marker({ element: node, anchor: 'bottom' }).setLngLat([l.lng, l.lat]).setPopup(popup).addTo(map), lngLat: [l.lng, l.lat] });
     }
     fit(gl, map, pts, 14, 40);
-    clusterize(gl, map, items, 40);
+    clusterize(gl, map, items, 40, 'listing');
   } catch (err) { el.innerHTML = `<div class="map-loading">${E(err.message)}</div>`; }
 }

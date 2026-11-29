@@ -13,6 +13,8 @@ import { cashBuyerMatches } from '../dist/buyers.mjs';
 import { rentRoll, applyTemplate, rehabTotals } from '../dist/units.mjs';
 import { reportData } from '../dist/reports.mjs';
 import { dealMoney, planLedger } from '../dist/agent.mjs';
+import { milesBetween } from '../dist/map.mjs';
+import { searchListings } from '../dist/realdata.mjs';
 
 const fresh = () => replaceState(migrate(makeSeed()));
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
@@ -217,5 +219,18 @@ test('a brokerage cap lowers the brokerage share on later closings', () => {
   const after = state.deals.filter(d => d.stage === 'Closed').reduce((n, d) => n + dealMoney(d).net, 0);
   assert.ok(after > before);
   state.settings.commission.cap = 0;
+});
+// ---------- map ----------
+test('distance between two points in miles', () => {
+  near(milesBetween({ lat: 39.7684, lng: -86.1581 }, { lat: 39.9612, lng: -82.9988 }), 168, 2); // Indianapolis to Columbus
+  assert.equal(milesBetween({ lat: 30, lng: -97 }, { lat: 30, lng: -97 }), 0);
+});
+test('demo area search places homes around the map center', async () => {
+  fresh();
+  state.settings.dataServer = '';
+  const center = { lat: 30.2672, lng: -97.7431 };
+  const homes = await searchListings({ ...center, radius: 5 });
+  assert.equal(homes.length, 24);
+  for (const h of homes) { assert.ok(h.id.startsWith('area-demo-')); assert.ok(milesBetween(center, h) < 7, `${milesBetween(center, h)} miles`); }
 });
 test('date helper sanity', () => { assert.equal(day(0).length, 10); });

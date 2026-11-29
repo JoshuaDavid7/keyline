@@ -148,7 +148,7 @@ export async function runMarketSearch(form) {
 }
 
 export function addListing(id) {
-  const l = ui.market?.results?.find(x => String(x.id) === String(id));
+  const l = [...(ui.mapArea?.results || []), ...(ui.market?.results || [])].find(x => String(x.id) === String(id));
   if (!l) return null;
   const defaults = { ...DEFAULTS, ...state.settings.defaults };
   const price = l.price || 0;
